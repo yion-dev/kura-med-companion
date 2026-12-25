@@ -1,4 +1,4 @@
-.PHONY: help build release-phone run launch emu logs devices clean test ml-test
+.PHONY: help build release-phone bundle run launch emu logs devices clean test ml-test
 
 ANDROID_RUN := ./android/run.sh
 
@@ -6,6 +6,7 @@ help:
 	@echo "Kura (MedAssist) CLI commands:"
 	@echo "  make build          Build universal Android debug APK (works on emulator & phone)"
 	@echo "  make release-phone  Build shrunken R8 arm64-v8a/armeabi-v7a release APKs for phones"
+	@echo "  make bundle         Build release Android App Bundle (.aab) for Play Store / bundletool"
 	@echo "  make run            Build, start emulator (if no phone connected), install & launch"
 	@echo "  make launch         Install & launch existing APK without rebuilding"
 	@echo "  make emu            Start Android emulator (override with AVD=name)"
@@ -21,6 +22,10 @@ build:
 release-phone:
 	@./android/gradlew -p ./android assembleRelease -PsplitAbis=true
 	@ls -lh android/app/build/outputs/apk/release/*.apk
+
+bundle:
+	@./android/gradlew -p ./android bundleRelease
+	@ls -lh android/app/build/outputs/bundle/release/*.aab
 
 run:
 	@$(ANDROID_RUN) run
