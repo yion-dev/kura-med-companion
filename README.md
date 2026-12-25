@@ -29,9 +29,8 @@ Prebuilt installable release packages are published on **[GitHub Releases (`v0.1
 |---|---|
 | `android/` | The Android app (**Kura**, Kotlin + Jetpack Compose, ONNX Runtime with XNNPACK, ML Kit Text Recognition Latin + Chinese & Barcode Scanning, CameraX, Android TTS, full-screen Doze-safe `AlarmManager` alarms, Emergency Medical ID card, 3D Pill Studio). |
 | `ml/` | Metric-learning embedder trainer (`train_pill_embedder.py`), neural pill segmenter trainer (`train_pill_segmenter.py`), dataset prep (`prepare_pill_dataset.py`), SEA drug catalog compiler (`build_sea_drug_catalog.py`), dynamic-batch & FP16-weight ONNX exporter (`export_android_model.py`), head-to-head benchmark suite (`benchmark_v4_vs_v5.py`, `evaluate.py`), and 21 unit tests. |
-| `docs/` | Submission documents: process log, evidence, success measures, test results, responsible-AI check. |
-| `reports/`, `research_notes/` | Background research. |
-| `ideas.md`, `problem-statements.md` | Idea shortlist and problem research. |
+| `docs/` | Submission documents: project summary, process log, evidence, competitors, research, success measures, test results, responsible-AI check. |
+| `research_notes/` | Detailed Kura medication-assistant background research notes. |
 
 ## Build & Run from Source
 
