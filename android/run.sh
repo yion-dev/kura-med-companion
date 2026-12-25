@@ -75,8 +75,8 @@ start_emulator() {
     echo "Error: emulator binary not found at ${EMULATOR}." >&2
     exit 1
   fi
-  echo "Starting emulator '${avd_name}' (logs: /tmp/medassist-emulator.log)..."
-  nohup "$EMULATOR" -avd "$avd_name" >/tmp/medassist-emulator.log 2>&1 </dev/null &
+  echo "Starting emulator '${avd_name}' (logs: /tmp/kura-emulator.log)..."
+  nohup "$EMULATOR" -avd "$avd_name" >/tmp/kura-emulator.log 2>&1 </dev/null &
   disown || true
 }
 
@@ -109,7 +109,7 @@ ensure_device() {
       fi
       if (( elapsed >= timeout )); then
         echo "" >&2
-        echo "Error: Timed out waiting for emulator to finish booting. Check /tmp/medassist-emulator.log." >&2
+        echo "Error: Timed out waiting for emulator to finish booting. Check /tmp/kura-emulator.log." >&2
         exit 1
       fi
       echo -n "."
@@ -130,7 +130,7 @@ ensure_device() {
 }
 
 cmd_build() {
-  echo "Building MedAssist debug APK..."
+  echo "Building Kura debug APK..."
   "${ANDROID_DIR}/gradlew" -p "${ANDROID_DIR}" assembleDebug
   echo "Built: ${APK_PATH}"
 }
@@ -172,7 +172,7 @@ cmd_logs() {
     echo "Streaming logs for ${APP_ID} (PID ${pid})... Press Ctrl+C to stop."
     exec "$ADB" -s "$ANDROID_SERIAL" logcat --pid="$pid"
   else
-    echo "App not running yet; streaming crash/MedAssist logs... Press Ctrl+C to stop."
+    echo "App not running yet; streaming crash/Kura logs... Press Ctrl+C to stop."
     exec "$ADB" -s "$ANDROID_SERIAL" logcat AndroidRuntime:E System.err:W '*:S'
   fi
 }

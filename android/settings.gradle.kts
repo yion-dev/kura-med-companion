@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "MedAssist"
+rootProject.name = "Kura"
 include(":app")

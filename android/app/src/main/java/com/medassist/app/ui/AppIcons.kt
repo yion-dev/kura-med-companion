@@ -23,7 +23,7 @@ import com.adamglin.phosphoricons.light.User
 import com.adamglin.phosphoricons.light.X
 
 /**
- * Unified Phosphor Light icon set across MedAssist so every icon shares the exact
+ * Unified Phosphor Light icon set across Kura so every icon shares the exact
  * same thin luxury stroke weight, optical balance, and rounded geometry.
  */
 object AppIcons {

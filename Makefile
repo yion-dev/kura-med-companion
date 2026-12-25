@@ -3,7 +3,7 @@
 ANDROID_RUN := ./android/run.sh
 
 help:
-	@echo "Kura (MedAssist) CLI commands:"
+	@echo "Kura CLI commands:"
 	@echo "  make build          Build universal Android debug APK (works on emulator & phone)"
 	@echo "  make release-phone  Build shrunken R8 arm64-v8a/armeabi-v7a release APKs for phones"
 	@echo "  make bundle         Build release Android App Bundle (.aab) for Play Store / bundletool"

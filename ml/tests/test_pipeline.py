@@ -1,4 +1,4 @@
-"""Unit and integration tests for the BlindVision / MedAssist ML baseline."""
+"""Unit and integration tests for the Kura on-device ML pipeline."""
 
 from __future__ import annotations
 

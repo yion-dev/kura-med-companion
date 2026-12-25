@@ -1,6 +1,6 @@
-# Laptop ML Experiments (MedAssist / BlindVision)
+# Kura ML Pipeline & Benchmarks
 
-Runnable laptop baselines for testing the two uncertain computer-vision components of MedAssist: **medicine label OCR** and **visual pill matching**. They are separate from the Android app and designed to measure feasibility before building on-device models.
+On-device model training, ONNX export, SEA drug catalog compilation, and open-set evaluation harness for **Kura**'s two computer-vision pipelines: **medicine label / blister OCR** and **visual pill verification**.
 
 Use Python 3.10–3.12 (3.11 recommended).
 
@@ -48,8 +48,8 @@ python pill_matching.py remove --name tablet_b
 
 Features:
 - Automatically detects, square-crops, and neutral-masks (`(124, 116, 104)`) the pill foreground before feature extraction so background tables/hands don't dominate (use `--no-crop` to compare against raw full-frame matching).
-- Combines 4-rotation MobileNetV3-Large embeddings (`70%`, supports `--checkpoint` for fine-tuned `288×288` models such as `checkpoints/pill_288_v3/best_pill_embedder.pt`) with a foreground-masked `4×6×6` soft trilinear CIE Lab color histogram (`20%`) and PCA shape ratio (`10%`) — matching the Android app's exact scoring weights and thresholds so `evaluate.py` calibration carries over directly.
-- Classifies each query as `match`, `uncertain` (top-1 and top-2 margin `< 0.05`, color/shape mismatch, or a single-pill gallery scoring below the stricter `0.62` combined / `0.48` neural / `0.65` color gates), or `no_match` (below `0.54` combined or `0.40` neural floor) instead of blindly forcing a match.
+- Combines 4-rotation `288×288` neural embeddings (`70%`, supporting `--checkpoint` for fine-tuned checkpoints such as `checkpoints/pill_288_v5_dinokd/best_pill_embedder.pt` and `checkpoints/convnext_femto_288_v6/best_pill_embedder.pt`) with a foreground-masked `4×6×6` soft trilinear CIE Lab color histogram (`20%`) and PCA shape ratio (`10%`) — matching the Android app's exact scoring weights and thresholds so `evaluate.py` calibration carries over directly.
+- Classifies each query as `match`, `uncertain` (top-1 and top-2 margin `< 0.05`, color/shape mismatch, or a single-pill gallery scoring below the stricter `0.62` combined / `0.50` neural / `0.65` color gates), or `no_match` (below `0.54` combined or `0.42` neural floor) instead of blindly forcing a match.
 - Stores embeddings in `gallery/` next to `pill_matching.py` by default (override with `--gallery`).
 - Prevents accidental overwrites on re-enrollment (requires `--append` or `--overwrite`).
 - `match` outputs strictly valid JSON to `stdout` (warnings and disclaimers go to `stderr`).
@@ -66,7 +66,7 @@ Measure accuracy, false-accept rate, and genuine vs. impostor score separation a
 python evaluate.py pills \
   --enroll-dir data/enroll \
   --test-dir data/test \
-  --checkpoint checkpoints/pill_288_v3/best_pill_embedder.pt \
+  --checkpoint checkpoints/pill_288_v5_dinokd/best_pill_embedder.pt \
   --compare-no-crop \
   --markdown-out test-results.md
 ```

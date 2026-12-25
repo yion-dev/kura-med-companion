@@ -1,8 +1,9 @@
-# Training Kura's On-Device Pill Embedder
+# Training Kura's On-Device Pill Vision Models
 
-This pipeline fine-tunes Kura's **MobileNetV3-Large (960-d L2-normalized)** backbone with **Sub-Center ArcFace (`K=2`) + Batch-Hard Cosine Triplet Loss** so the same pill scores consistently across rooms/lighting/angles while different look-alike pills separate cleanly.
-
-Because the backbone architecture stays identical, the exported ONNX file is a **100% drop-in replacement** (`~11.6 MB`, `~45 ms`) for Android's `android/app/src/main/assets/mobilenet_v3_large_embedder.onnx`.
+This pipeline trains Kura's 3-model on-device vision stack (`19.74 MB` ONNX total):
+1. **Tiny Neural Pill Segmenter (`train_pill_segmenter.py` → `pill_segmenter_160.onnx`, `3.36 MB`, `2.3 ms`):** Truncated MobileNetV3-Large FPN (`160×160`).
+2. **Primary Pill Embedder (`train_pill_embedder.py` → `mobilenet_v3_large_embedder.onnx`, `6.09 MB` FP16-wt, `4.2 ms` hover):** `288×288` MobileNetV3-Large (`960-d`, `ResidualGeM2d`) trained with Sub-Center ArcFace (`K=2`) + Batch-Hard Cosine Triplet + XBM + DINOv2-Small knowledge distillation (`pill_288_v5_dinokd`).
+3. **Secondary Shutter Embedder (`convnext_femto_v6_embedder.onnx`, `10.29 MB` FP16-wt):** `288×288` Multi-Scale `ConvNeXt-Femto` (`512-d`, EMA, LLRD, `m=0.45`, `XBM=4096`) fused `65% / 35%` on shutter into a `1,472-d` L2-normalized vector.
 
 ---
 
@@ -101,4 +102,4 @@ When your fine-tuned checkpoint beats the baseline on real phone photos, export 
   --output ../android/app/src/main/assets/mobilenet_v3_large_embedder.onnx
 ```
 
-Then bump `CURRENT_FEATURE_VERSION` in `android/app/src/main/java/com/medassist/app/PillMatcher.kt` (from `4` to `5`) and rebuild the APK — Kura will automatically re-embed any already-saved pills on next launch!
+Then bump `CURRENT_FEATURE_VERSION` in `android/app/src/main/java/com/medassist/app/PillMatcher.kt` (currently `11`) and rebuild the APK — Kura will automatically re-embed any already-saved pills on next launch!

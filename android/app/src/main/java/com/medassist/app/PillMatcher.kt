@@ -137,10 +137,10 @@ data class LivePillFrameAssessment(
  * Pipeline:
  * 1. EXIF-aware downsampled Bitmap load
  * 2. Blur / brightness / glare quality check
- * 3. CIE Lab border-distance segmentation + Sobel edge fallback for white-on-white pills
- * 4. MobileNetV3-Large 960-d neural embedding (ONNX Runtime) + 6x6x6 center-ellipse CIE Lab histogram
- *    (80% neural + 20% color, matching ml/pill_matching.py for direct threshold parity)
- * 5. Nearest-view cosine matching with stricter single-pill threshold & multi-pill margin safety rejection
+ * 3. Tiny Neural Pill Segmenter (pill_segmenter_160.onnx) with CIE Lab + Sobel fallback
+ * 4. Dual-model neural embedding (65% DINOv2-distilled MobileNetV3-Large v5 + 35% ConvNeXt-Femto v6,
+ *    1,472-d fused; 70% neural + 20% shadow-resistant 4x6x6 CIE Lab color + 10% PCA shape + imprint OCR)
+ * 5. Top-2 view cosine matching with stricter single-pill gates & multi-pill margin safety rejection
  */
 object PillMatcher {
     // Version 11: DINOv2-distilled Dual-Model Shutter Ensemble (65% MobileNetV3-Large v5_dinokd
@@ -1506,7 +1506,7 @@ object PillMatcher {
      * Computes cosine similarity between query and reference neural embeddings:
      * - Full 1,472-d vs 1,472-d -> exact 0.65*cos(MobileNetV3) + 0.35*cos(ConvNeXt) ensemble similarity.
      * - Fast 960-d live hover vs 1,472-d enrolled ensemble -> L2-normalizes the primary 960-d slice
-     *   so live CameraX hover stays ultra-fast (4.4 ms) with full MobileNetV3 v4 precision.
+     *   so live CameraX hover stays ultra-fast (4.2 ms) with full MobileNetV3 v5_dinokd precision.
      */
     internal fun compatibleNeuralSimilarity(query: FloatArray, ref: List<Float>): Float? {
         if (!isNeuralSizeCompatible(query.size, ref.size)) return null

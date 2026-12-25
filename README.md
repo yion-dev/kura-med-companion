@@ -13,6 +13,8 @@ Prebuilt installable release packages are published on **[GitHub Releases (`v0.1
 | **`kura-v0.1.0-arm64-v8a.apk`** *(recommended)* | Most Android phones (64-bit ARM, Android 8.0+) | `77 MB` | [Download `arm64-v8a` APK](https://github.com/yion-dev/kura-med-companion/releases/download/v0.1.0/kura-v0.1.0-arm64-v8a.apk) |
 | **`kura-v0.1.0-armeabi-v7a.apk`** | Older 32-bit ARM Android phones | `61 MB` | [Download `armeabi-v7a` APK](https://github.com/yion-dev/kura-med-companion/releases/download/v0.1.0/kura-v0.1.0-armeabi-v7a.apk) |
 | **`kura-v0.1.0.aab`** | Android App Bundle (Play Store / `bundletool`) | `165 MB` | [Download `.aab` Bundle](https://github.com/yion-dev/kura-med-companion/releases/download/v0.1.0/kura-v0.1.0.aab) |
+| **`kura-v0.1.0-onnx-models.zip`** | All 3 deployed ONNX models + 7,448-drug SEA catalog | `17.4 MB` | [Download ONNX Models Zip](https://github.com/yion-dev/kura-med-companion/releases/download/v0.1.0/kura-v0.1.0-onnx-models.zip) |
+| **`kura-v0.1.0-pytorch-checkpoints.zip`** | Best `.pt` training checkpoints + benchmark histories | `31.8 MB` | [Download PyTorch Checkpoints Zip](https://github.com/yion-dev/kura-med-companion/releases/download/v0.1.0/kura-v0.1.0-pytorch-checkpoints.zip) |
 
 **How to install on an Android phone:**
 1. Download **`kura-v0.1.0-arm64-v8a.apk`** from the link above on your Android device (or transfer via USB / `adb install`).
