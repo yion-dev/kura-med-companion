@@ -1,0 +1,371 @@
+package com.medassist.app
+
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
+import ai.onnxruntime.TensorInfo
+import android.content.Context
+import android.graphics.Bitmap
+import android.util.Log
+import java.nio.FloatBuffer
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+/**
+ * On-device dual-model pill embedder powered by ONNX Runtime:
+ * - Primary (fast live hover + shutter): DINOv2-distilled MobileNetV3-Large v5 FP16-weights
+ *   (960-d, 6.09 MB, ~4.2 ms bs1 / 15.7 ms bs4)
+ * - Secondary (shutter & enrollment ensemble): ConvNeXt-Femto v6 Multi-Scale FP16-weights
+ *   (512-d, 10.29 MB, ~88 ms bs4)
+ *
+ * Live CameraX hover runs ONLY the fast 960-d MobileNetV3 v5 pass (~4.2 ms).
+ * Final shutter verification & pill enrollment reuse the exact same normalized [4, 3, 288, 288]
+ * buffer across both models and fuse them into one 1,472-d L2-normalized vector:
+ *   E = [sqrt(0.65) * v5_960, sqrt(0.35) * convnext_512]
+ * whose dot product equals 0.65 * cos(v5) + 0.35 * cos(convnext) with zero database schema changes.
+ */
+object OnnxPillEmbedder {
+    private const val TAG = "OnnxPillEmbedder"
+    private const val MODEL_ASSET = "mobilenet_v3_large_embedder.onnx"
+    private const val SECONDARY_MODEL_ASSET = "convnext_femto_v6_embedder.onnx"
+    private const val INPUT_NAME = "image"
+    private const val DEFAULT_INPUT_SIZE = 224
+
+    const val PRIMARY_DIM = 960
+    const val SECONDARY_DIM = 512
+    const val ENSEMBLE_DIM = PRIMARY_DIM + SECONDARY_DIM
+    const val PRIMARY_WEIGHT = 0.65f
+    const val SECONDARY_WEIGHT = 0.35f
+    private val PRIMARY_SCALE = sqrt(PRIMARY_WEIGHT.toDouble()).toFloat()
+    private val SECONDARY_SCALE = sqrt(SECONDARY_WEIGHT.toDouble()).toFloat()
+
+    private val MEAN = floatArrayOf(0.485f, 0.456f, 0.406f)
+    private val STD = floatArrayOf(0.229f, 0.224f, 0.225f)
+
+    private class ScratchBuffers(val inputSize: Int) {
+        val planeSize: Int = inputSize * inputSize
+        val pixels: IntArray = IntArray(planeSize)
+        val singleBuffer: FloatBuffer = FloatBuffer.allocate(3 * planeSize)
+        private var batch4: FloatBuffer? = null
+
+        fun obtainBatch4Buffer(): FloatBuffer {
+            return batch4 ?: FloatBuffer.allocate(4 * 3 * planeSize).also { batch4 = it }
+        }
+    }
+
+    private val scratchHolder = ThreadLocal<ScratchBuffers?>()
+
+    @Volatile
+    private var env: OrtEnvironment? = null
+
+    @Volatile
+    private var session: OrtSession? = null
+
+    @Volatile
+    private var secondarySession: OrtSession? = null
+
+    @Volatile
+    private var resolvedInputSize: Int = DEFAULT_INPUT_SIZE
+
+    @Volatile
+    private var supportsDynamicBatch: Boolean = false
+
+    @Volatile
+    private var secondarySupportsDynamicBatch: Boolean = false
+
+    @Volatile
+    private var loadAttempted = false
+
+    val isAvailable: Boolean
+        get() = session != null
+
+    val isEnsembleAvailable: Boolean
+        get() = session != null && secondarySession != null
+
+    private fun scratchFor(inputSize: Int): ScratchBuffers {
+        val existing = scratchHolder.get()
+        if (existing != null && existing.inputSize == inputSize) return existing
+        return ScratchBuffers(inputSize).also { scratchHolder.set(it) }
+    }
+
+    @Synchronized
+    private fun ensureSession(context: Context): Pair<OrtEnvironment, OrtSession>? {
+        val existingEnv = env
+        val existingSession = session
+        if (existingEnv != null && existingSession != null) {
+            return existingEnv to existingSession
+        }
+        if (loadAttempted) return null
+        loadAttempted = true
+
+        return runCatching {
+            val ortEnv = OrtEnvironment.getEnvironment()
+            val modelBytes = context.applicationContext.assets.open(MODEL_ASSET).use { it.readBytes() }
+            val opts = OrtSession.SessionOptions().apply {
+                setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                setIntraOpNumThreads(2)
+                try {
+                    addXnnpack(mapOf("intra_op_num_threads" to "2"))
+                } catch (_: Throwable) {
+                    // Fall back cleanly to default CPU EP if XNNPACK is unavailable on this ABI.
+                }
+            }
+            val ortSession = ortEnv.createSession(modelBytes, opts)
+            val info = ortSession.inputInfo[INPUT_NAME]?.info as? TensorInfo
+            val shapeN = info?.shape?.getOrNull(0) ?: 1L
+            val shapeH = info?.shape?.getOrNull(2)?.toInt() ?: DEFAULT_INPUT_SIZE
+            resolvedInputSize = if (shapeH in 128..512) shapeH else DEFAULT_INPUT_SIZE
+            supportsDynamicBatch = shapeN <= 0L
+            env = ortEnv
+            session = ortSession
+
+            // Optional secondary ConvNeXt-Femto v6 FP16-weights session for shutter ensemble.
+            runCatching {
+                val secBytes = context.applicationContext.assets.open(SECONDARY_MODEL_ASSET).use { it.readBytes() }
+                val secOpts = OrtSession.SessionOptions().apply {
+                    setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                    setIntraOpNumThreads(2)
+                    try {
+                        addXnnpack(mapOf("intra_op_num_threads" to "2"))
+                    } catch (_: Throwable) {
+                    }
+                }
+                val secSession = ortEnv.createSession(secBytes, secOpts)
+                val secInfo = secSession.inputInfo[INPUT_NAME]?.info as? TensorInfo
+                val secN = secInfo?.shape?.getOrNull(0) ?: 1L
+                val secH = secInfo?.shape?.getOrNull(2)?.toInt() ?: resolvedInputSize
+                if (secH == resolvedInputSize) {
+                    secondarySession = secSession
+                    secondarySupportsDynamicBatch = secN <= 0L
+                } else {
+                    secSession.close()
+                }
+            }.onFailure { err ->
+                Log.w(TAG, "Optional $SECONDARY_MODEL_ASSET not loaded; using solo MobileNetV3 v4.", err)
+            }
+
+            ortEnv to ortSession
+        }.onFailure { err ->
+            Log.e(TAG, "Failed to load $MODEL_ASSET from assets; falling back to Lab features.", err)
+        }.getOrNull()
+    }
+
+    /**
+     * Warm up the ONNX session off the main thread so first pill check is instant.
+     */
+    fun warmUp(context: Context): Boolean = ensureSession(context) != null
+
+    /**
+     * Compute a 960-d L2-normalized MobileNetV3-Large embedding for a cropped pill bitmap.
+     * Applies torchvision MobileNet_V3_Large_Weights.DEFAULT geometry: resize to 232 then center-crop 224
+     * (proportionally scaled for 288px models). Fast single pass used for live CameraX hover.
+     */
+    fun embed(context: Context, croppedBitmap: Bitmap): FloatArray? {
+        val (ortEnv, ortSession) = ensureSession(context) ?: return null
+        val inputSize = resolvedInputSize
+        val scratch = scratchFor(inputSize)
+        extractCenterCropPixels(croppedBitmap, inputSize, scratch.pixels)
+        writeNormalizedChw(scratch.pixels, inputSize, rotationQuarterTurns = 0, dst = scratch.singleBuffer, batchIndex = 0)
+        return runSinglePass(ortEnv, ortSession, scratch.singleBuffer, inputSize)
+    }
+
+    /**
+     * Compute a rotation-invariant L2-normalized embedding across 0, 90, 180, and 270 degree
+     * rotations without allocating rotated bitmaps. Reuses the exact same [4, 3, H, W] input buffer
+     * across MobileNetV3 v4 (960-d) and optional ConvNeXt-Femto v6 (512-d) to emit a single
+     * 1,472-d fused ensemble embedding (0.65 * v4 + 0.35 * ConvNeXt) when both models are loaded.
+     */
+    fun embedRotationInvariant(context: Context, croppedBitmap: Bitmap): FloatArray? {
+        val (ortEnv, ortSession) = ensureSession(context) ?: return null
+        val inputSize = resolvedInputSize
+        val scratch = scratchFor(inputSize)
+        extractCenterCropPixels(croppedBitmap, inputSize, scratch.pixels)
+
+        val secSession = secondarySession
+        var sharedBatchBuf: FloatBuffer? = null
+        if (supportsDynamicBatch || (secSession != null && secondarySupportsDynamicBatch)) {
+            val batchBuf = scratch.obtainBatch4Buffer()
+            for (rot in 0 until 4) {
+                writeNormalizedChw(scratch.pixels, inputSize, rotationQuarterTurns = rot, dst = batchBuf, batchIndex = rot)
+            }
+            sharedBatchBuf = batchBuf
+        }
+
+        val primaryEmb = runRotationInvariantSession(
+            ortEnv = ortEnv,
+            ortSession = ortSession,
+            useBatched = supportsDynamicBatch,
+            batchBuf = sharedBatchBuf,
+            scratch = scratch,
+            inputSize = inputSize,
+        ) ?: return null
+
+        if (secSession == null) return primaryEmb
+
+        val secondaryEmb = runRotationInvariantSession(
+            ortEnv = ortEnv,
+            ortSession = secSession,
+            useBatched = secondarySupportsDynamicBatch,
+            batchBuf = sharedBatchBuf,
+            scratch = scratch,
+            inputSize = inputSize,
+        )
+        return if (secondaryEmb != null && primaryEmb.size == PRIMARY_DIM && secondaryEmb.size == SECONDARY_DIM) {
+            fuseEnsembleEmbeddings(primaryEmb, secondaryEmb)
+        } else {
+            primaryEmb
+        }
+    }
+
+    /**
+     * Fuses an L2-normalized primary (960-d MobileNetV3) and secondary (512-d ConvNeXt) embedding
+     * into one L2-normalized 1,472-d vector whose dot product equals 0.65*cos(v4) + 0.35*cos(v6).
+     */
+    internal fun fuseEnsembleEmbeddings(primary: FloatArray, secondary: FloatArray): FloatArray {
+        val pNorm = l2Normalize(primary.copyOf())
+        val sNorm = l2Normalize(secondary.copyOf())
+        val fused = FloatArray(pNorm.size + sNorm.size)
+        for (i in pNorm.indices) fused[i] = PRIMARY_SCALE * pNorm[i]
+        for (j in sNorm.indices) fused[pNorm.size + j] = SECONDARY_SCALE * sNorm[j]
+        return l2Normalize(fused)
+    }
+
+    private fun runRotationInvariantSession(
+        ortEnv: OrtEnvironment,
+        ortSession: OrtSession,
+        useBatched: Boolean,
+        batchBuf: FloatBuffer?,
+        scratch: ScratchBuffers,
+        inputSize: Int,
+    ): FloatArray? {
+        if (useBatched && batchBuf != null) {
+            batchBuf.rewind()
+            val shape = longArrayOf(4L, 3L, inputSize.toLong(), inputSize.toLong())
+            val batched = runCatching {
+                OnnxTensor.createTensor(ortEnv, batchBuf, shape).use { inputTensor ->
+                    ortSession.run(mapOf(INPUT_NAME to inputTensor)).use { results ->
+                        @Suppress("UNCHECKED_CAST")
+                        val rows = results[0].value as Array<FloatArray>
+                        if (rows.isEmpty()) return@use null
+                        val acc = l2Normalize(rows[0].copyOf())
+                        for (r in 1 until rows.size) {
+                            val v = l2Normalize(rows[r].copyOf())
+                            for (i in acc.indices) acc[i] += v[i]
+                        }
+                        l2Normalize(acc)
+                    }
+                }
+            }.onFailure { err ->
+                Log.w(TAG, "Batched 4-rotation ONNX call failed; falling back to sequential TTA", err)
+            }.getOrNull()
+            if (batched != null) return batched
+        }
+
+        var acc: FloatArray? = null
+        for (rot in 0 until 4) {
+            writeNormalizedChw(scratch.pixels, inputSize, rotationQuarterTurns = rot, dst = scratch.singleBuffer, batchIndex = 0)
+            val v = runSinglePass(ortEnv, ortSession, scratch.singleBuffer, inputSize) ?: continue
+            if (acc == null) {
+                acc = v
+            } else {
+                for (i in acc.indices) acc[i] += v[i]
+            }
+        }
+        return acc?.let { l2Normalize(it) }
+    }
+
+    private fun extractCenterCropPixels(croppedBitmap: Bitmap, inputSize: Int, dstPixels: IntArray) {
+        val resizeSize = (inputSize * 232f / 224f).roundToInt().coerceAtLeast(inputSize)
+        val resized = if (croppedBitmap.width == resizeSize && croppedBitmap.height == resizeSize) {
+            croppedBitmap
+        } else {
+            Bitmap.createScaledBitmap(croppedBitmap, resizeSize, resizeSize, true)
+        }
+        val cropOffset = (resizeSize - inputSize) / 2
+        resized.getPixels(dstPixels, 0, inputSize, cropOffset, cropOffset, inputSize, inputSize)
+        if (resized !== croppedBitmap) {
+            resized.recycle()
+        }
+    }
+
+    /**
+     * Writes ImageNet-normalized CHW floats into [dst] at [batchIndex], applying an exact
+     * clockwise rotation of [rotationQuarterTurns] * 90 degrees directly via index mapping.
+     */
+    internal fun writeNormalizedChw(
+        pixels: IntArray,
+        size: Int,
+        rotationQuarterTurns: Int,
+        dst: FloatBuffer,
+        batchIndex: Int = 0,
+    ) {
+        val planeSize = size * size
+        val baseOffset = batchIndex * 3 * planeSize
+        val rot = ((rotationQuarterTurns % 4) + 4) % 4
+        var idx = 0
+        for (dy in 0 until size) {
+            for (dx in 0 until size) {
+                val sx: Int
+                val sy: Int
+                when (rot) {
+                    1 -> {
+                        sx = dy
+                        sy = size - 1 - dx
+                    }
+                    2 -> {
+                        sx = size - 1 - dx
+                        sy = size - 1 - dy
+                    }
+                    3 -> {
+                        sx = size - 1 - dy
+                        sy = dx
+                    }
+                    else -> {
+                        sx = dx
+                        sy = dy
+                    }
+                }
+                val c = pixels[sy * size + sx]
+                val r = ((c shr 16) and 0xFF) / 255f
+                val g = ((c shr 8) and 0xFF) / 255f
+                val b = (c and 0xFF) / 255f
+                dst.put(baseOffset + idx, (r - MEAN[0]) / STD[0])
+                dst.put(baseOffset + planeSize + idx, (g - MEAN[1]) / STD[1])
+                dst.put(baseOffset + 2 * planeSize + idx, (b - MEAN[2]) / STD[2])
+                idx++
+            }
+        }
+        dst.rewind()
+    }
+
+    private fun runSinglePass(
+        ortEnv: OrtEnvironment,
+        ortSession: OrtSession,
+        buffer: FloatBuffer,
+        inputSize: Int,
+    ): FloatArray? {
+        buffer.rewind()
+        val shape = longArrayOf(1L, 3L, inputSize.toLong(), inputSize.toLong())
+        return runCatching {
+            OnnxTensor.createTensor(ortEnv, buffer, shape).use { inputTensor ->
+                ortSession.run(mapOf(INPUT_NAME to inputTensor)).use { results ->
+                    @Suppress("UNCHECKED_CAST")
+                    val raw = (results[0].value as Array<FloatArray>)[0]
+                    l2Normalize(raw.copyOf())
+                }
+            }
+        }.onFailure { err ->
+            Log.e(TAG, "ONNX inference failed", err)
+        }.getOrNull()
+    }
+
+    private fun l2Normalize(vec: FloatArray): FloatArray {
+        var sumSq = 0.0
+        for (v in vec) sumSq += v * v
+        val norm = sqrt(sumSq).toFloat()
+        if (norm > 1e-6f) {
+            for (i in vec.indices) vec[i] /= norm
+        }
+        return vec
+    }
+}

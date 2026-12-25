@@ -1,0 +1,1592 @@
+package com.medassist.app.ui
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.util.Size as AndroidSize
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ExperimentalGetImage
+import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.Preview
+import androidx.camera.core.UseCaseGroup
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.google.mlkit.vision.common.InputImage
+import com.medassist.app.AppLanguage
+import com.medassist.app.LabelParser
+import com.medassist.app.LiveFrameSignal
+import com.medassist.app.MatchStatus
+import com.medassist.app.Medicine
+import com.medassist.app.OcrRecognizerFactory
+import com.medassist.app.PackScannerHelper
+import com.medassist.app.PillMatcher
+import com.medassist.app.VoicePhrases
+import com.medassist.app.ui.theme.MedAssistThemeTokens
+import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+
+enum class LiveCameraMode {
+    BOTTLE_LABEL,
+    PRESCRIPTION,
+    PILL_CAPTURE,
+    CHECK_PILL,
+    CHECK_BOTTLE,
+}
+
+private enum class ReticleState {
+    SEARCHING,
+    WARNING,
+    LOCKED_GREEN,
+    MISMATCH_RED,
+}
+
+private data class LiveOverlayUiState(
+    val reticle: ReticleState = ReticleState.SEARCHING,
+    val badge: String = "POSITION IN FRAME",
+    val hint: String = "Hover over the pill inside the ring",
+    val matchedMedicine: Medicine? = null,
+)
+
+/**
+ * Full-screen embedded CameraX viewfinder for Kura.
+ *
+ * - Shares one ViewPort across Preview, ImageCapture, and 720p ImageAnalysis via UseCaseGroup
+ *   so the on-screen ring matches the analyzed field of view.
+ * - Creates and disposes executor & ML Kit client strictly inside DisposableEffect(lifecycleOwner, mode)
+ *   while reading reactive medicines/expected lists via rememberUpdatedState.
+ * - Uses provisional spoken cues during live hover; authoritative match confirmation happens
+ *   on the high-res PillCheckResultScreen.
+ */
+@androidx.annotation.OptIn(ExperimentalGetImage::class)
+@Composable
+fun LiveCameraScreen(
+    mode: LiveCameraMode,
+    title: String,
+    subtitle: String,
+    medicines: List<Medicine>,
+    expectedMedicines: List<Medicine> = emptyList(),
+    language: AppLanguage = AppLanguage.ENGLISH,
+    chineseOcrEnabled: Boolean = false,
+    canCheckByPill: Boolean = true,
+    onSwitchCheckMode: ((LiveCameraMode) -> Unit)? = null,
+    createOutputFile: () -> File,
+    onSpeakCue: (String) -> Unit,
+    onPhotoCaptured: (File, String, String, PillMatcher.LiveFeatureAccumulator?) -> Unit,
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val haptics = LocalHapticFeedback.current
+    val tokens = MedAssistThemeTokens.colors
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+
+    val currentMedicines by rememberUpdatedState(medicines)
+    val currentExpected by rememberUpdatedState(expectedMedicines)
+    val currentLanguage by rememberUpdatedState(language)
+
+    var hasPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    var permissionDeniedOnce by remember { mutableStateOf(false) }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        hasPermission = granted
+        if (!granted) permissionDeniedOnce = true
+    }
+
+    LaunchedEffect(Unit) {
+        if (!hasPermission) {
+            permissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    if (!hasPermission) {
+        CameraPermissionGate(
+            deniedOnce = permissionDeniedOnce,
+            onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) },
+            onBack = onBack,
+        )
+        return
+    }
+
+    var uiState by remember(mode) {
+        mutableStateOf(
+            when (mode) {
+                LiveCameraMode.BOTTLE_LABEL -> LiveOverlayUiState(
+                    reticle = ReticleState.SEARCHING,
+                    badge = "ALIGN LABEL",
+                    hint = "Hold the medicine label flat inside the frame",
+                )
+                LiveCameraMode.PRESCRIPTION -> LiveOverlayUiState(
+                    reticle = ReticleState.SEARCHING,
+                    badge = "ALIGN PRESCRIPTION",
+                    hint = "Keep the doctor's prescription list flat inside the frame",
+                )
+                LiveCameraMode.PILL_CAPTURE -> LiveOverlayUiState(
+                    reticle = ReticleState.SEARCHING,
+                    badge = "CENTER 1 LOOSE PILL",
+                    hint = "Place 1 loose pill (out of foil) inside the ring",
+                )
+                LiveCameraMode.CHECK_PILL -> LiveOverlayUiState(
+                    reticle = ReticleState.SEARCHING,
+                    badge = expectedBadgeLabel(expectedMedicines, isBottle = false),
+                    hint = "Ring turns green when your pill looks right — tap to confirm",
+                )
+                LiveCameraMode.CHECK_BOTTLE -> LiveOverlayUiState(
+                    reticle = ReticleState.SEARCHING,
+                    badge = expectedBadgeLabel(expectedMedicines, isBottle = true),
+                    hint = "Point at bottle, box, or blister back — reads barcode & foil",
+                )
+            },
+        )
+    }
+
+    var torchEnabled by remember { mutableStateOf(false) }
+    var hasFlashUnit by remember { mutableStateOf(false) }
+    var capturing by remember { mutableStateOf(false) }
+    var cameraError by remember { mutableStateOf<String?>(null) }
+
+    val isPillMode = mode == LiveCameraMode.PILL_CAPTURE || mode == LiveCameraMode.CHECK_PILL
+    val isCheckMode = mode == LiveCameraMode.CHECK_PILL || mode == LiveCameraMode.CHECK_BOTTLE
+    var macroZoomEnabled by remember(mode) { mutableStateOf(isPillMode) }
+    var maxZoomRatio by remember { mutableFloatStateOf(1f) }
+    var autoCaptureEnabled by remember(mode) { mutableStateOf(isCheckMode) }
+    var focusTapOffset by remember { mutableStateOf<Offset?>(null) }
+
+    var boundCamera by remember { mutableStateOf<Camera?>(null) }
+    var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
+    val lastLiveOcrText = remember { AtomicReference("") }
+    val lastLiveBarcode = remember { AtomicReference("") }
+    val lastLiveFeatures = remember { AtomicReference<PillMatcher.LiveFeatureAccumulator?>(null) }
+    val previewView = remember {
+        PreviewView(context).apply {
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+            implementationMode = PreviewView.ImplementationMode.PERFORMANCE
+        }
+    }
+
+    LaunchedEffect(focusTapOffset) {
+        if (focusTapOffset != null) {
+            delay(750L)
+            focusTapOffset = null
+        }
+    }
+
+    // Trigger haptic & provisional voice cue once when locking into green/red.
+    var prevReticle by remember { mutableStateOf(ReticleState.SEARCHING) }
+    var lastSpokenLockKey by remember { mutableStateOf("") }
+    LaunchedEffect(uiState.reticle, uiState.matchedMedicine?.id) {
+        if (uiState.reticle == ReticleState.LOCKED_GREEN && prevReticle != ReticleState.LOCKED_GREEN) {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            if (mode == LiveCameraMode.CHECK_PILL || mode == LiveCameraMode.CHECK_BOTTLE) {
+                val med = uiState.matchedMedicine
+                if (med != null) {
+                    val key = "provisional_${mode.name}_${med.id}"
+                    if (lastSpokenLockKey != key) {
+                        lastSpokenLockKey = key
+                        onSpeakCue(VoicePhrases.liveProvisionalMatch(currentLanguage, med.name, med.dose))
+                    }
+                }
+            }
+        } else if (uiState.reticle == ReticleState.MISMATCH_RED && prevReticle != ReticleState.MISMATCH_RED) {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            if (mode == LiveCameraMode.CHECK_PILL || mode == LiveCameraMode.CHECK_BOTTLE) {
+                val key = "mismatch_${uiState.badge}"
+                if (lastSpokenLockKey != key) {
+                    lastSpokenLockKey = key
+                    onSpeakCue(uiState.hint)
+                }
+            }
+        } else if (uiState.reticle == ReticleState.SEARCHING) {
+            lastSpokenLockKey = ""
+        }
+        prevReticle = uiState.reticle
+    }
+
+    DisposableEffect(lifecycleOwner, mode, chineseOcrEnabled) {
+        val providerFuture = ProcessCameraProvider.getInstance(context)
+        val mainExecutor = ContextCompat.getMainExecutor(context)
+        val analysisExecutor = Executors.newSingleThreadExecutor()
+        val mlKitRecognizer = OcrRecognizerFactory.create(chineseOcrEnabled)
+        val barcodeScanner = PackScannerHelper.createBarcodeScanner()
+        val disposed = AtomicBoolean(false)
+
+        val lastAnalysisMs = AtomicLong(0L)
+        val ocrInFlight = AtomicBoolean(false)
+        var consecutiveKey = ""
+        var consecutiveCount = 0
+        var transientMissCount = 0
+        var liveFeatureEma: PillMatcher.LiveFeatureAccumulator? = null
+
+        val bindCameraRunnable = Runnable {
+            if (disposed.get()) return@Runnable
+            runCatching {
+                val provider = providerFuture.get()
+                val resolutionSelector = ResolutionSelector.Builder()
+                    .setResolutionStrategy(
+                        ResolutionStrategy(
+                            AndroidSize(1280, 720),
+                            ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
+                        ),
+                    )
+                    .build()
+
+                val preview = Preview.Builder()
+                    .setResolutionSelector(resolutionSelector)
+                    .build()
+                    .also { it.surfaceProvider = previewView.surfaceProvider }
+
+                val capture = ImageCapture.Builder()
+                    .setResolutionSelector(resolutionSelector)
+                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                    .build()
+
+                val analysis = ImageAnalysis.Builder()
+                    .setResolutionSelector(resolutionSelector)
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .build()
+
+                analysis.setAnalyzer(analysisExecutor) { imageProxy ->
+                    if (disposed.get()) {
+                        imageProxy.close()
+                        return@setAnalyzer
+                    }
+                    val now = System.currentTimeMillis()
+                    val minIntervalMs = when (mode) {
+                        LiveCameraMode.CHECK_PILL -> 260L
+                        LiveCameraMode.CHECK_BOTTLE -> 220L
+                        LiveCameraMode.BOTTLE_LABEL, LiveCameraMode.PRESCRIPTION -> 250L
+                        LiveCameraMode.PILL_CAPTURE -> 200L
+                    }
+                    if (now - lastAnalysisMs.get() < minIntervalMs) {
+                        imageProxy.close()
+                        return@setAnalyzer
+                    }
+                    lastAnalysisMs.set(now)
+
+                    // Fast Y-plane quality check (<1ms, zero bitmap allocation) for OCR/barcode modes.
+                    if (mode == LiveCameraMode.BOTTLE_LABEL ||
+                        mode == LiveCameraMode.PRESCRIPTION ||
+                        mode == LiveCameraMode.CHECK_BOTTLE
+                    ) {
+                        val lumaQuality = assessLumaPlaneQuality(imageProxy)
+                        if (lumaQuality.brightness < 46f) {
+                            imageProxy.close()
+                            transientMissCount++
+                            if (transientMissCount >= 2) {
+                                consecutiveKey = ""
+                                consecutiveCount = 0
+                                mainHandler.post {
+                                    uiState = LiveOverlayUiState(
+                                        reticle = ReticleState.WARNING,
+                                        badge = "LOW LIGHT",
+                                        hint = "Turn on flash or move to brighter light",
+                                    )
+                                }
+                            }
+                            return@setAnalyzer
+                        }
+                        if (mode != LiveCameraMode.CHECK_BOTTLE && lumaQuality.sharpness < 18f) {
+                            imageProxy.close()
+                            transientMissCount++
+                            if (transientMissCount >= 2) {
+                                mainHandler.post {
+                                    uiState = LiveOverlayUiState(
+                                        reticle = ReticleState.WARNING,
+                                        badge = "HOLD STEADY",
+                                        hint = "Hold steady so the printed text is sharp",
+                                    )
+                                }
+                            }
+                            return@setAnalyzer
+                        }
+                        val mediaImage = imageProxy.image
+                        if (mediaImage == null || !ocrInFlight.compareAndSet(false, true)) {
+                            imageProxy.close()
+                            return@setAnalyzer
+                        }
+                        val rotation = imageProxy.imageInfo.rotationDegrees
+                        val input = InputImage.fromMediaImage(mediaImage, rotation)
+
+                        if (mode == LiveCameraMode.BOTTLE_LABEL || mode == LiveCameraMode.PRESCRIPTION) {
+                            val pendingTasks = AtomicInteger(if (mode == LiveCameraMode.BOTTLE_LABEL) 2 else 1)
+                            fun markTaskDone() {
+                                if (pendingTasks.decrementAndGet() == 0) {
+                                    imageProxy.close()
+                                    ocrInFlight.set(false)
+                                }
+                            }
+                            if (mode == LiveCameraMode.BOTTLE_LABEL) {
+                                barcodeScanner.process(input)
+                                    .addOnSuccessListener { codes ->
+                                        if (disposed.get()) return@addOnSuccessListener
+                                        val productCode = PackScannerHelper.extractProductBarcode(codes)
+                                        if (productCode.isNotEmpty()) {
+                                            lastLiveBarcode.set(productCode)
+                                        }
+                                    }
+                                    .addOnCompleteListener { markTaskDone() }
+                            }
+                            mlKitRecognizer.process(input)
+                                .addOnSuccessListener { result ->
+                                    if (disposed.get()) return@addOnSuccessListener
+                                    transientMissCount = 0
+                                    val structured = result.textBlocks
+                                        .flatMap { it.lines }
+                                        .joinToString("\n") { it.text.trim() }
+                                        .ifBlank { result.text }
+                                    if (mode == LiveCameraMode.PRESCRIPTION) {
+                                        val items = LabelParser.parsePrescription(structured)
+                                        val locked = items.isNotEmpty()
+                                        if (locked) lastLiveOcrText.set(structured)
+                                        mainHandler.post {
+                                            uiState = if (locked) {
+                                                LiveOverlayUiState(
+                                                    reticle = ReticleState.LOCKED_GREEN,
+                                                    badge = "FOUND ${items.size} MEDICINE${if (items.size == 1) "" else "S"}",
+                                                    hint = "Tap the green shutter to import prescription",
+                                                )
+                                            } else {
+                                                LiveOverlayUiState(
+                                                    reticle = ReticleState.SEARCHING,
+                                                    badge = "ALIGN PRESCRIPTION",
+                                                    hint = "Keep the medication list clear and inside the frame",
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        val parsed = LabelParser.parse(structured)
+                                        val liveCode = lastLiveBarcode.get()
+                                        val hasLabelSignal = parsed.dose.isNotBlank() ||
+                                            (!parsed.nameLowConfidence && parsed.name.length >= 4)
+                                        if (hasLabelSignal) {
+                                            lastLiveOcrText.set(structured)
+                                        }
+                                        val detectedPreview = listOf(parsed.name, parsed.dose)
+                                            .filter { it.isNotBlank() }
+                                            .joinToString(" · ")
+                                        mainHandler.post {
+                                            uiState = if (hasLabelSignal || liveCode.isNotEmpty()) {
+                                                LiveOverlayUiState(
+                                                    reticle = ReticleState.LOCKED_GREEN,
+                                                    badge = when {
+                                                        detectedPreview.isNotBlank() && liveCode.isNotEmpty() ->
+                                                            "BARCODE + ${detectedPreview.uppercase()}"
+                                                        detectedPreview.isNotBlank() ->
+                                                            "FOUND · ${detectedPreview.uppercase()}"
+                                                        liveCode.isNotEmpty() ->
+                                                            "BARCODE READY · $liveCode"
+                                                        else -> "LABEL CLEAR · READY"
+                                                    },
+                                                    hint = "Tap the green shutter to capture bottle or blister pack",
+                                                )
+                                            } else {
+                                                LiveOverlayUiState(
+                                                    reticle = ReticleState.SEARCHING,
+                                                    badge = "ALIGN LABEL OR BARCODE",
+                                                    hint = "Center the medicine name, dose, or blister barcode in frame",
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                .addOnCompleteListener { markTaskDone() }
+                            return@setAnalyzer
+                        }
+
+                        // CHECK_BOTTLE: Zero-copy barcode-first fast path + live CLAHE foil fallback on glare.
+                        val expectedList = currentExpected
+                        val expectedIds = expectedList.map { it.id }.toSet()
+
+                        fun finishBottleAnalysis() {
+                            imageProxy.close()
+                            ocrInFlight.set(false)
+                        }
+
+                        fun handleBottleOcrResult(structured: String) {
+                            if (structured.length < 4) {
+                                transientMissCount++
+                                if (transientMissCount >= 2) {
+                                    consecutiveKey = ""
+                                    consecutiveCount = 0
+                                    mainHandler.post {
+                                        uiState = LiveOverlayUiState(
+                                            reticle = ReticleState.SEARCHING,
+                                            badge = expectedBadgeLabel(expectedList, isBottle = true),
+                                            hint = "Point at bottle, box, or blister back (barcode or text)",
+                                        )
+                                    }
+                                }
+                                return
+                            }
+                            transientMissCount = 0
+                            lastLiveOcrText.set(structured)
+                            val match = LabelParser.matchBottleOcr(
+                                rawOcrText = structured,
+                                medicines = currentMedicines,
+                                expectedMedicineIds = expectedIds,
+                                language = currentLanguage,
+                            )
+                            val med = match.matchedMedicine
+                            val frameKey = when {
+                                match.status == MatchStatus.MATCH && med != null -> "BM:${med.id}"
+                                match.status == MatchStatus.WRONG_MEDICINE && med != null -> "BW:${med.id}"
+                                match.status == MatchStatus.NO_MATCH -> "BNO"
+                                else -> "BUNC"
+                            }
+                            if (frameKey == consecutiveKey) {
+                                consecutiveCount++
+                            } else {
+                                consecutiveKey = frameKey
+                                consecutiveCount = 1
+                            }
+                            val next = when {
+                                match.status == MatchStatus.MATCH && med != null && consecutiveCount >= 2 -> {
+                                    val qtyDose = listOf(med.formattedQuantity(), med.dose)
+                                        .filter { it.isNotBlank() }
+                                        .joinToString(" · ")
+                                    LiveOverlayUiState(
+                                        reticle = ReticleState.LOCKED_GREEN,
+                                        badge = "PACK · ${med.name.uppercase()}",
+                                        hint = "Take $qtyDose — hold steady or tap to confirm",
+                                        matchedMedicine = med,
+                                    )
+                                }
+                                match.status == MatchStatus.WRONG_MEDICINE && med != null && consecutiveCount >= 2 -> {
+                                    LiveOverlayUiState(
+                                        reticle = ReticleState.MISMATCH_RED,
+                                        badge = "WRONG PACK",
+                                        hint = match.spokenSummary,
+                                        matchedMedicine = med,
+                                    )
+                                }
+                                match.status == MatchStatus.NO_MATCH && consecutiveCount >= 2 -> {
+                                    LiveOverlayUiState(
+                                        reticle = ReticleState.MISMATCH_RED,
+                                        badge = "UNRECOGNIZED PACK",
+                                        hint = "Label does not match your saved medicines",
+                                    )
+                                }
+                                else -> {
+                                    LiveOverlayUiState(
+                                        reticle = ReticleState.WARNING,
+                                        badge = "READING PACK...",
+                                        hint = "Hold steady — matching barcode & label against your medicines",
+                                    )
+                                }
+                            }
+                            mainHandler.post { uiState = next }
+                        }
+
+                        fun runLivePackOcr() {
+                            mlKitRecognizer.process(input)
+                                .addOnSuccessListener { result ->
+                                    if (disposed.get()) {
+                                        finishBottleAnalysis()
+                                        return@addOnSuccessListener
+                                    }
+                                    val structured = result.textBlocks
+                                        .flatMap { it.lines }
+                                        .joinToString("\n") { it.text.trim() }
+                                        .ifBlank { result.text }
+                                    val initialMatch = if (structured.length >= 4) {
+                                        LabelParser.matchBottleOcr(
+                                            rawOcrText = structured,
+                                            medicines = currentMedicines,
+                                            expectedMedicineIds = expectedIds,
+                                            language = currentLanguage,
+                                        )
+                                    } else {
+                                        null
+                                    }
+                                    val needsFoilClahe = initialMatch?.status != MatchStatus.MATCH &&
+                                        initialMatch?.status != MatchStatus.WRONG_MEDICINE &&
+                                        (lumaQuality.glareRatio > 0.10f || structured.length < 16)
+
+                                    if (!needsFoilClahe) {
+                                        handleBottleOcrResult(structured)
+                                        finishBottleAnalysis()
+                                        return@addOnSuccessListener
+                                    }
+
+                                    // Shiny foil glare fallback right in live preview (only on missed/glary frames).
+                                    val enhancedBitmap = try {
+                                        val raw = imageProxy.toBitmap()
+                                        val upright = rotateBitmapIfNeeded(raw, rotation)
+                                        val enhanced = PackScannerHelper.enhanceFoilForOcr(upright, maxDimension = 720)
+                                        if (upright !== raw) raw.recycle()
+                                        upright.recycle()
+                                        enhanced
+                                    } catch (_: Throwable) {
+                                        null
+                                    }
+                                    imageProxy.close()
+
+                                    if (enhancedBitmap == null || disposed.get()) {
+                                        enhancedBitmap?.recycle()
+                                        handleBottleOcrResult(structured)
+                                        ocrInFlight.set(false)
+                                        return@addOnSuccessListener
+                                    }
+                                    mlKitRecognizer.process(InputImage.fromBitmap(enhancedBitmap, 0))
+                                        .addOnSuccessListener { enhResult ->
+                                            if (disposed.get()) return@addOnSuccessListener
+                                            val enhText = enhResult.textBlocks
+                                                .flatMap { it.lines }
+                                                .joinToString("\n") { it.text.trim() }
+                                                .ifBlank { enhResult.text }
+                                            val merged = PackScannerHelper.mergeOcrPassTexts(structured, enhText)
+                                            handleBottleOcrResult(merged)
+                                        }
+                                        .addOnFailureListener {
+                                            if (!disposed.get()) handleBottleOcrResult(structured)
+                                        }
+                                        .addOnCompleteListener {
+                                            enhancedBitmap.recycle()
+                                            ocrInFlight.set(false)
+                                        }
+                                }
+                                .addOnFailureListener {
+                                    finishBottleAnalysis()
+                                }
+                        }
+
+                        barcodeScanner.process(input)
+                            .addOnSuccessListener { codes ->
+                                if (disposed.get()) {
+                                    finishBottleAnalysis()
+                                    return@addOnSuccessListener
+                                }
+                                val productCode = PackScannerHelper.extractProductBarcode(codes)
+                                if (productCode.isNotEmpty()) {
+                                    lastLiveBarcode.set(productCode)
+                                    val barcodeMatch = LabelParser.matchPackBarcode(
+                                        rawBarcode = productCode,
+                                        medicines = currentMedicines,
+                                        expectedMedicineIds = expectedIds,
+                                        language = currentLanguage,
+                                    )
+                                    if (barcodeMatch != null && barcodeMatch.matchedMedicine != null) {
+                                        transientMissCount = 0
+                                        val med = barcodeMatch.matchedMedicine
+                                        val next = if (barcodeMatch.status == MatchStatus.WRONG_MEDICINE) {
+                                            LiveOverlayUiState(
+                                                reticle = ReticleState.MISMATCH_RED,
+                                                badge = "WRONG PACK · BARCODE",
+                                                hint = barcodeMatch.spokenSummary,
+                                                matchedMedicine = med,
+                                            )
+                                        } else {
+                                            val qtyDose = listOf(med.formattedQuantity(), med.dose)
+                                                .filter { it.isNotBlank() }
+                                                .joinToString(" · ")
+                                            LiveOverlayUiState(
+                                                reticle = ReticleState.LOCKED_GREEN,
+                                                badge = "BARCODE · ${med.name.uppercase()}",
+                                                hint = "Take $qtyDose — hold steady or tap to confirm",
+                                                matchedMedicine = med,
+                                            )
+                                        }
+                                        mainHandler.post { uiState = next }
+                                        finishBottleAnalysis()
+                                        return@addOnSuccessListener
+                                    }
+                                }
+                                runLivePackOcr()
+                            }
+                            .addOnFailureListener {
+                                if (disposed.get()) {
+                                    finishBottleAnalysis()
+                                } else {
+                                    runLivePackOcr()
+                                }
+                            }
+                        return@setAnalyzer
+                    }
+
+                    // PILL_CAPTURE / CHECK_PILL path: convert to upright bitmap and recycle promptly.
+                    val upright: Bitmap? = try {
+                        val raw = imageProxy.toBitmap()
+                        val rotated = rotateBitmapIfNeeded(raw, imageProxy.imageInfo.rotationDegrees)
+                        if (rotated !== raw) raw.recycle()
+                        rotated
+                    } catch (_: Throwable) {
+                        null
+                    } finally {
+                        imageProxy.close()
+                    }
+                    if (upright == null || disposed.get()) {
+                        upright?.recycle()
+                        return@setAnalyzer
+                    }
+
+                    try {
+                        when (mode) {
+                            LiveCameraMode.PILL_CAPTURE -> {
+                                val frame = PillMatcher.assessLivePillFrame(upright)
+                                if (frame.signal == LiveFrameSignal.READY) {
+                                    transientMissCount = 0
+                                } else {
+                                    transientMissCount++
+                                }
+                                if (frame.signal == LiveFrameSignal.READY || transientMissCount >= 2) {
+                                    val next = when (frame.signal) {
+                                        LiveFrameSignal.READY -> LiveOverlayUiState(
+                                            reticle = ReticleState.LOCKED_GREEN,
+                                            badge = "PILL LOCKED · READY",
+                                            hint = "Tap the green shutter to capture",
+                                        )
+                                        LiveFrameSignal.WARNING -> LiveOverlayUiState(
+                                            reticle = ReticleState.WARNING,
+                                            badge = "ADJUST LIGHTING",
+                                            hint = frame.message,
+                                        )
+                                        LiveFrameSignal.SEARCHING -> LiveOverlayUiState(
+                                            reticle = ReticleState.SEARCHING,
+                                            badge = "CENTER PILL",
+                                            hint = frame.message,
+                                        )
+                                    }
+                                    mainHandler.post { uiState = next }
+                                }
+                            }
+
+                            LiveCameraMode.CHECK_PILL -> {
+                                val expectedList = currentExpected
+                                val expectedIds = expectedList.map { it.id }.toSet()
+                                val frame = PillMatcher.assessLivePillFrame(upright)
+                                if (frame.signal != LiveFrameSignal.READY) {
+                                    transientMissCount++
+                                    // 2-frame hysteresis grace window: ignore brief focus-hunting dips
+                                    // instead of wiping the EMA and flickering the green lock.
+                                    if (transientMissCount < 3 && liveFeatureEma != null) {
+                                        return@setAnalyzer
+                                    }
+                                    consecutiveKey = ""
+                                    consecutiveCount = 0
+                                    liveFeatureEma = null
+                                    lastLiveFeatures.set(null)
+                                    val next = LiveOverlayUiState(
+                                        reticle = if (frame.signal == LiveFrameSignal.WARNING) {
+                                            ReticleState.WARNING
+                                        } else {
+                                            ReticleState.SEARCHING
+                                        },
+                                        badge = if (frame.signal == LiveFrameSignal.WARNING) {
+                                            "ADJUST VIEW"
+                                        } else {
+                                            expectedBadgeLabel(expectedList, isBottle = false)
+                                        },
+                                        hint = frame.message,
+                                    )
+                                    mainHandler.post { uiState = next }
+                                    return@setAnalyzer
+                                }
+
+                                transientMissCount = 0
+                                // Multi-frame EMA fusion smooths out hand-shake and focus-hunting jitter.
+                                val freshFeatures = PillMatcher.extractLiveFeatures(context, frame.cropResult)
+                                val smoothedFeatures = PillMatcher.blendLiveFeatures(liveFeatureEma, freshFeatures)
+                                liveFeatureEma = smoothedFeatures
+                                lastLiveFeatures.set(smoothedFeatures)
+
+                                val check = PillMatcher.matchLiveFeatures(
+                                    features = smoothedFeatures,
+                                    cropped = frame.cropResult.cropped,
+                                    quality = frame.quality,
+                                    medicines = currentMedicines,
+                                    expectedMedicineIds = expectedIds,
+                                    language = currentLanguage,
+                                ) ?: return@setAnalyzer
+
+                                val matched = check.matchedMedicine
+                                val topSim = check.candidates.firstOrNull()?.similarity ?: 0f
+                                // Require a small +0.02f cushion above MATCH_THRESHOLD before flashing green
+                                // so razor-edge live frames don't promise MATCH and flip to NOT SURE on shutter.
+                                val liveMatchConfident = check.status == MatchStatus.MATCH &&
+                                    matched != null &&
+                                    topSim >= (PillMatcher.MATCH_THRESHOLD + 0.02f)
+                                val frameKey = when {
+                                    liveMatchConfident && matched != null -> "M:${matched.id}"
+                                    check.status == MatchStatus.WRONG_MEDICINE && matched != null -> "W:${matched.id}"
+                                    check.status == MatchStatus.NO_MATCH -> "NO_MATCH"
+                                    else -> "UNCERTAIN"
+                                }
+                                if (frameKey == consecutiveKey) {
+                                    consecutiveCount++
+                                } else if (frameKey == "UNCERTAIN" && consecutiveKey.startsWith("M:") && consecutiveCount >= 2) {
+                                    // Single-frame uncertain dip while locked green: keep EMA steady without flicker.
+                                    return@setAnalyzer
+                                } else {
+                                    consecutiveKey = frameKey
+                                    consecutiveCount = 1
+                                }
+
+                                val next: LiveOverlayUiState = when {
+                                    liveMatchConfident && matched != null && consecutiveCount >= 2 -> {
+                                        val dosePart = if (matched.dose.isNotBlank()) " · ${matched.dose}" else ""
+                                        LiveOverlayUiState(
+                                            reticle = ReticleState.LOCKED_GREEN,
+                                            badge = "LOOKS LIKE ${matched.name.uppercase()}",
+                                            hint = "${matched.name}$dosePart — hold steady or tap to confirm",
+                                            matchedMedicine = matched,
+                                        )
+                                    }
+                                    check.status == MatchStatus.WRONG_MEDICINE && matched != null && consecutiveCount >= 2 -> {
+                                        LiveOverlayUiState(
+                                            reticle = ReticleState.MISMATCH_RED,
+                                            badge = "WRONG MEDICINE",
+                                            hint = check.spokenSummary,
+                                            matchedMedicine = matched,
+                                        )
+                                    }
+                                    check.status == MatchStatus.NO_MATCH && consecutiveCount >= 2 -> {
+                                        LiveOverlayUiState(
+                                            reticle = ReticleState.MISMATCH_RED,
+                                            badge = "NO MATCH",
+                                            hint = check.spokenSummary,
+                                        )
+                                    }
+                                    else -> {
+                                        LiveOverlayUiState(
+                                            reticle = ReticleState.WARNING,
+                                            badge = "CHECKING PILL...",
+                                            hint = "Hold steady — verifying against your saved pills",
+                                        )
+                                    }
+                                }
+                                mainHandler.post { uiState = next }
+                            }
+                            LiveCameraMode.BOTTLE_LABEL,
+                            LiveCameraMode.PRESCRIPTION,
+                            LiveCameraMode.CHECK_BOTTLE,
+                            -> Unit
+                        }
+                    } finally {
+                        upright.recycle()
+                    }
+                }
+
+                // Bind with shared ViewPort when PreviewView has layout dimensions so Preview,
+                // ImageCapture, and ImageAnalysis all share one aligned field of view.
+                fun bindWithViewport() {
+                    if (disposed.get()) return
+                    provider.unbindAll()
+                    val groupBuilder = UseCaseGroup.Builder()
+                        .addUseCase(preview)
+                        .addUseCase(capture)
+                        .addUseCase(analysis)
+                    previewView.viewPort?.let { groupBuilder.setViewPort(it) }
+                    val camera = provider.bindToLifecycle(
+                        lifecycleOwner,
+                        CameraSelector.DEFAULT_BACK_CAMERA,
+                        groupBuilder.build(),
+                    )
+                    boundCamera = camera
+                    imageCapture = capture
+                    hasFlashUnit = camera.cameraInfo.hasFlashUnit()
+                    val deviceMaxZoom = camera.cameraInfo.zoomState.value?.maxZoomRatio ?: 1f
+                    maxZoomRatio = deviceMaxZoom
+                    // Apply comfortable 1.5x macro zoom in pill modes so phones focus sharply without casting shadows.
+                    val initialZoom = if (isPillMode && deviceMaxZoom >= 1.5f) 1.5f else 1.0f
+                    macroZoomEnabled = initialZoom > 1.05f
+                    camera.cameraControl.setZoomRatio(initialZoom)
+                    // Lock initial AF/AE onto the center reticle area (auto-cancels so continuous AF stays nimble).
+                    val centerPoint = previewView.meteringPointFactory.createPoint(
+                        previewView.width * 0.5f,
+                        previewView.height * 0.46f,
+                    )
+                    val afAction = FocusMeteringAction.Builder(
+                        centerPoint,
+                        FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE,
+                    ).setAutoCancelDuration(3L, TimeUnit.SECONDS).build()
+                    camera.cameraControl.startFocusAndMetering(afAction)
+                    cameraError = null
+                }
+
+                if (previewView.viewPort != null) {
+                    bindWithViewport()
+                } else {
+                    previewView.post {
+                        try {
+                            bindWithViewport()
+                        } catch (_: Throwable) {
+                        }
+                    }
+                }
+            }.onFailure { err ->
+                Log.e("LiveCameraScreen", "CameraX bind failed", err)
+                cameraError = "Could not start camera on this device."
+            }
+        }
+
+        providerFuture.addListener(bindCameraRunnable, mainExecutor)
+
+        onDispose {
+            disposed.set(true)
+            try {
+                providerFuture.get().unbindAll()
+            } catch (_: Throwable) {
+            }
+            try {
+                mlKitRecognizer.close()
+            } catch (_: Throwable) {
+            }
+            try {
+                barcodeScanner.close()
+            } catch (_: Throwable) {
+            }
+            analysisExecutor.shutdown()
+        }
+    }
+
+    val ringColor by animateColorAsState(
+        targetValue = when (uiState.reticle) {
+            ReticleState.LOCKED_GREEN -> Color(0xFF7ED98A)
+            ReticleState.WARNING -> tokens.accentAmber
+            ReticleState.MISMATCH_RED -> tokens.accentCrimson
+            ReticleState.SEARCHING -> Color(0xFFF4F3EF).copy(alpha = 0.85f)
+        },
+        animationSpec = tween(260),
+        label = "reticle-color",
+    )
+
+    fun captureHighResPhoto() {
+        val capture = imageCapture ?: return
+        if (capturing) return
+        capturing = true
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        val outFile = createOutputFile()
+        val options = ImageCapture.OutputFileOptions.Builder(outFile).build()
+        capture.takePicture(
+            options,
+            ContextCompat.getMainExecutor(context),
+            object : ImageCapture.OnImageSavedCallback {
+                override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                    capturing = false
+                    onPhotoCaptured(
+                        outFile,
+                        lastLiveOcrText.get(),
+                        lastLiveBarcode.get(),
+                        if (mode == LiveCameraMode.CHECK_PILL) lastLiveFeatures.get() else null,
+                    )
+                }
+
+                override fun onError(exception: ImageCaptureException) {
+                    capturing = false
+                    outFile.delete()
+                    cameraError = "Could not capture photo. Please try again."
+                }
+            },
+        )
+    }
+
+    // Steady hands-free auto-capture when locked green in Check modes (zero thumb-shake blur).
+    LaunchedEffect(uiState.reticle, uiState.matchedMedicine?.id, autoCaptureEnabled, capturing) {
+        if (autoCaptureEnabled &&
+            !capturing &&
+            imageCapture != null &&
+            uiState.reticle == ReticleState.LOCKED_GREEN &&
+            (!isCheckMode || uiState.matchedMedicine != null)
+        ) {
+            delay(750L)
+            if (autoCaptureEnabled && !capturing && uiState.reticle == ReticleState.LOCKED_GREEN) {
+                captureHighResPhoto()
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .pointerInput(boundCamera) {
+                detectTapGestures { offset ->
+                    val cam = boundCamera ?: return@detectTapGestures
+                    focusTapOffset = offset
+                    val pt = previewView.meteringPointFactory.createPoint(offset.x, offset.y)
+                    val action = FocusMeteringAction.Builder(
+                        pt,
+                        FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE,
+                    ).setAutoCancelDuration(3L, TimeUnit.SECONDS).build()
+                    cam.cameraControl.startFocusAndMetering(action)
+                }
+            },
+    ) {
+        AndroidView(
+            factory = { previewView },
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        focusTapOffset?.let { tap ->
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset((tap.x - 36f).roundToInt(), (tap.y - 36f).roundToInt()) }
+                    .size(72.dp)
+                    .border(2.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.0f to Color.Black.copy(alpha = 0.78f),
+                            0.24f to Color.Black.copy(alpha = 0.14f),
+                            0.68f to Color.Black.copy(alpha = 0.18f),
+                            1.0f to Color.Black.copy(alpha = 0.90f),
+                        ),
+                    ),
+                ),
+        )
+
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = 52.dp),
+        ) {
+            if (mode == LiveCameraMode.BOTTLE_LABEL ||
+                mode == LiveCameraMode.CHECK_BOTTLE ||
+                mode == LiveCameraMode.PRESCRIPTION
+            ) {
+                LabelViewfinderReticle(color = ringColor, locked = uiState.reticle == ReticleState.LOCKED_GREEN)
+            } else {
+                PillViewfinderRing(color = ringColor, locked = uiState.reticle == ReticleState.LOCKED_GREEN)
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.56f))
+                        .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape),
+                ) {
+                    AppIcon(AppIcons.Back, "Back", size = 20.dp, tint = Color.White)
+                }
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Normal,
+                        ),
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.72f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                if (hasFlashUnit) {
+                    IconButton(
+                        onClick = {
+                            val next = !torchEnabled
+                            torchEnabled = next
+                            boundCamera?.cameraControl?.enableTorch(next)
+                        },
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (torchEnabled) Color(0xFFF4F3EF) else Color.Black.copy(alpha = 0.56f),
+                            )
+                            .border(
+                                1.dp,
+                                if (torchEnabled) Color(0xFFF4F3EF) else Color.White.copy(alpha = 0.24f),
+                                CircleShape,
+                            ),
+                    ) {
+                        AppIcon(
+                            icon = AppIcons.Sun,
+                            contentDescription = if (torchEnabled) "Turn off flash" else "Turn on flash",
+                            size = 20.dp,
+                            tint = if (torchEnabled) Color.Black else Color.White,
+                        )
+                    }
+                } else {
+                    Spacer(Modifier.size(44.dp))
+                }
+            }
+
+            if (onSwitchCheckMode != null &&
+                (mode == LiveCameraMode.CHECK_PILL || mode == LiveCameraMode.CHECK_BOTTLE)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.62f))
+                        .border(1.dp, Color.White.copy(alpha = 0.26f), CircleShape)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CheckModeToggleChip(
+                        label = "Pill",
+                        selected = mode == LiveCameraMode.CHECK_PILL,
+                        enabled = canCheckByPill,
+                        onClick = { onSwitchCheckMode(LiveCameraMode.CHECK_PILL) },
+                    )
+                    CheckModeToggleChip(
+                        label = "Pack / Bottle",
+                        selected = mode == LiveCameraMode.CHECK_BOTTLE,
+                        enabled = true,
+                        onClick = { onSwitchCheckMode(LiveCameraMode.CHECK_BOTTLE) },
+                    )
+                }
+            }
+
+            if (expectedMedicines.isNotEmpty() &&
+                (mode == LiveCameraMode.CHECK_PILL || mode == LiveCameraMode.CHECK_BOTTLE)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color.Black.copy(alpha = 0.58f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+                ) {
+                    val summary = when {
+                        expectedMedicines.size == 1 -> {
+                            val label = listOf(
+                                expectedMedicines[0].name,
+                                expectedMedicines[0].dose,
+                            ).filter { it.isNotBlank() }.joinToString(" · ")
+                            "REMINDER · $label"
+                        }
+                        else ->
+                            "${expectedMedicines.size} LEFT TO CHECK · NEXT: ${expectedMedicines[0].name.uppercase()}"
+                    }
+                    Text(
+                        text = summary,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.92f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 26.dp),
+        ) {
+            cameraError?.let {
+                MinimalNoticeLine(message = it, accent = tokens.accentCrimson)
+            }
+
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = when (uiState.reticle) {
+                    ReticleState.LOCKED_GREEN -> Color(0xFF193521).copy(alpha = 0.90f)
+                    ReticleState.MISMATCH_RED -> Color(0xFF3E1418).copy(alpha = 0.90f)
+                    ReticleState.WARNING -> Color(0xFF3A2811).copy(alpha = 0.88f)
+                    ReticleState.SEARCHING -> Color.Black.copy(alpha = 0.62f)
+                },
+                border = BorderStroke(1.dp, ringColor.copy(alpha = 0.85f)),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(ringColor),
+                    )
+                    Text(
+                        text = uiState.badge,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = 1.1.sp,
+                        ),
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            Text(
+                text = uiState.hint,
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                color = Color.White.copy(alpha = 0.88f),
+                textAlign = TextAlign.Center,
+            )
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                // Macro zoom toggle (1.5x vs 1.0x) so pills focus sharply without shadow.
+                if (maxZoomRatio >= 1.4f) {
+                    val targetZoom = if (isPillMode) 1.6f else 1.5f
+                    CameraControlPill(
+                        label = if (macroZoomEnabled) "${String.format("%.1f", min(targetZoom, maxZoomRatio))}×" else "1.0×",
+                        active = macroZoomEnabled,
+                        contentDescription = if (macroZoomEnabled) "Switch to 1x zoom" else "Enable close-up zoom",
+                        onClick = {
+                            val next = !macroZoomEnabled
+                            macroZoomEnabled = next
+                            val ratio = if (next) min(targetZoom, maxZoomRatio) else 1.0f
+                            boundCamera?.cameraControl?.setZoomRatio(ratio)
+                        },
+                    )
+                } else {
+                    Spacer(Modifier.size(width = 64.dp, height = 44.dp))
+                }
+
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(78.dp)
+                        .clip(CircleShape)
+                        .border(3.dp, ringColor, CircleShape)
+                        .padding(6.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                capturing -> Color.White.copy(alpha = 0.4f)
+                                uiState.reticle == ReticleState.LOCKED_GREEN -> Color(0xFF7ED98A)
+                                else -> Color(0xFFF4F3EF)
+                            },
+                        )
+                        .clickable(
+                            enabled = !capturing && imageCapture != null,
+                            role = Role.Button,
+                            onClick = { captureHighResPhoto() },
+                        )
+                        .semantics { contentDescription = "Capture photo" },
+                ) {
+                    if (capturing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(24.dp),
+                            strokeWidth = 2.dp,
+                            color = Color.Black,
+                        )
+                    } else {
+                        AppIcon(
+                            icon = if (uiState.reticle == ReticleState.LOCKED_GREEN) AppIcons.Check else AppIcons.Camera,
+                            contentDescription = null,
+                            size = 26.dp,
+                            tint = Color.Black,
+                        )
+                    }
+                }
+
+                CameraControlPill(
+                    label = if (autoCaptureEnabled) "Auto" else "Manual",
+                    active = autoCaptureEnabled,
+                    contentDescription = if (autoCaptureEnabled) "Disable auto capture" else "Enable auto capture",
+                    onClick = { autoCaptureEnabled = !autoCaptureEnabled },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CheckModeToggleChip(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) Color(0xFFF4F3EF) else Color.Transparent,
+        animationSpec = tween(180),
+        label = "check-mode-bg",
+    )
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(width = 100.dp, height = 44.dp)
+            .clip(CircleShape)
+            .background(bgColor)
+            .clickable(enabled = enabled, role = Role.Tab, onClick = onClick),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = 13.sp,
+                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+            ),
+            color = when {
+                selected -> Color.Black
+                enabled -> Color.White.copy(alpha = 0.84f)
+                else -> Color.White.copy(alpha = 0.35f)
+            },
+            maxLines = 1,
+        )
+    }
+}
+
+private fun expectedBadgeLabel(expected: List<Medicine>, isBottle: Boolean): String = when {
+    expected.isEmpty() -> if (isBottle) "SCAN MEDICINE BOTTLE" else "HOVER OVER PILL"
+    expected.size == 1 -> if (isBottle) {
+        "SCAN ${expected[0].name.uppercase()} BOTTLE"
+    } else {
+        "HOLD ${expected[0].name.uppercase()}"
+    }
+    else -> if (isBottle) {
+        "SCAN ${expected.size} REMINDER BOTTLES"
+    } else {
+        "HOLD ${expected.size} REMINDER PILLS"
+    }
+}
+
+@Composable
+private fun PillViewfinderRing(color: Color, locked: Boolean) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.size(256.dp),
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val radius = size.minDimension * 0.44f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        color.copy(alpha = if (locked) 0.28f else 0.12f),
+                        Color.Transparent,
+                    ),
+                    radius = size.minDimension * 0.56f,
+                ),
+            )
+            drawCircle(
+                color = color,
+                radius = radius,
+                style = Stroke(width = if (locked) 4.dp.toPx() else 2.dp.toPx()),
+            )
+            drawCircle(
+                color = color.copy(alpha = if (locked) 0.55f else 0.22f),
+                radius = radius * 0.86f,
+                style = Stroke(width = 1.dp.toPx()),
+            )
+        }
+    }
+}
+
+@Composable
+private fun LabelViewfinderReticle(color: Color, locked: Boolean) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.size(width = 300.dp, height = 196.dp),
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val strokePx = if (locked) 3.5.dp.toPx() else 2.dp.toPx()
+            val cr = CornerRadius(24.dp.toPx(), 24.dp.toPx())
+            drawRoundRect(
+                color = color.copy(alpha = if (locked) 0.14f else 0.04f),
+                cornerRadius = cr,
+            )
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(strokePx / 2f, strokePx / 2f),
+                size = Size(size.width - strokePx, size.height - strokePx),
+                cornerRadius = cr,
+                style = Stroke(width = strokePx),
+            )
+        }
+    }
+}
+
+@Composable
+private fun CameraPermissionGate(
+    deniedOnce: Boolean,
+    onRequestPermission: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val tokens = MedAssistThemeTokens.colors
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        AmbientAuraBackground(mood = AuraMood.PILLS)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp, vertical = 14.dp),
+        ) {
+            IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
+                AppIcon(AppIcons.Back, "Back", size = 20.dp, tint = tokens.textPrimary)
+            }
+            Spacer(Modifier.weight(1f))
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                AppIcon(AppIcons.Camera, null, size = 34.dp, tint = Color.White)
+                Text(
+                    text = "Camera access",
+                    style = MaterialTheme.typography.displaySmall.copy(
+                        fontSize = 30.sp,
+                        fontWeight = FontWeight.Light,
+                    ),
+                    color = tokens.textPrimary,
+                )
+                Text(
+                    text = if (deniedOnce) {
+                        "Camera permission is required for Kura's live pill viewfinder. Please allow access to scan bottles and verify pills."
+                    } else {
+                        "Kura uses your camera completely offline to read medicine labels and show live green verification over your pills."
+                    },
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = tokens.textSecondary,
+                )
+                Spacer(Modifier.height(8.dp))
+                PrimaryWhitePillButton(
+                    text = "Allow camera",
+                    onClick = onRequestPermission,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                HairlinePillButton(
+                    text = "Go back",
+                    onClick = onBack,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+}
+
+private data class FastLumaQuality(
+    val brightness: Float,
+    val glareRatio: Float,
+    val sharpness: Float,
+)
+
+/**
+ * Sub-millisecond brightness, glare, and Laplacian-variance sharpness check directly on CameraX's
+ * YUV Y-plane (zero bitmap allocation / zero CPU rotation).
+ */
+private fun assessLumaPlaneQuality(imageProxy: ImageProxy): FastLumaQuality {
+    val plane = imageProxy.planes.firstOrNull() ?: return FastLumaQuality(128f, 0f, 100f)
+    val w = imageProxy.width
+    val h = imageProxy.height
+    if (w < 16 || h < 16) return FastLumaQuality(128f, 0f, 100f)
+    val buf = plane.buffer
+    val rowStride = plane.rowStride
+    val pixelStride = plane.pixelStride
+    val step = max(4, min(w, h) / 72)
+
+    var sum = 0.0
+    var glare = 0
+    var count = 0
+    var lapSum = 0.0
+    var lapSqSum = 0.0
+    var lapCount = 0
+
+    var y = step
+    while (y < h - step) {
+        val row = y * rowStride
+        val rowUp = (y - step) * rowStride
+        val rowDn = (y + step) * rowStride
+        var x = step
+        while (x < w - step) {
+            val idx = row + x * pixelStride
+            if (idx >= buf.limit()) break
+            val c = buf.get(idx).toInt() and 0xFF
+            sum += c
+            if (c >= 248) glare++
+            count++
+
+            val idxL = row + (x - step) * pixelStride
+            val idxR = row + (x + step) * pixelStride
+            val idxU = rowUp + x * pixelStride
+            val idxD = rowDn + x * pixelStride
+            if (idxR < buf.limit() && idxD < buf.limit()) {
+                val lap = (
+                    (buf.get(idxL).toInt() and 0xFF) +
+                        (buf.get(idxR).toInt() and 0xFF) +
+                        (buf.get(idxU).toInt() and 0xFF) +
+                        (buf.get(idxD).toInt() and 0xFF) -
+                        4 * c
+                    ).toDouble()
+                lapSum += lap
+                lapSqSum += lap * lap
+                lapCount++
+            }
+            x += step
+        }
+        y += step
+    }
+
+    val brightness = if (count > 0) (sum / count).toFloat() else 128f
+    val glareRatio = if (count > 0) glare.toFloat() / count.toFloat() else 0f
+    val sharpness = if (lapCount > 0) {
+        val mean = lapSum / lapCount
+        max(0.0, (lapSqSum / lapCount) - mean * mean).toFloat()
+    } else {
+        100f
+    }
+    return FastLumaQuality(brightness, glareRatio, sharpness)
+}
+
+@Composable
+private fun CameraControlPill(
+    label: String,
+    active: Boolean,
+    contentDescription: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = if (active) Color(0xFFF4F3EF) else Color.Black.copy(alpha = 0.56f),
+        border = BorderStroke(
+            1.dp,
+            if (active) Color(0xFFF4F3EF) else Color.White.copy(alpha = 0.28f),
+        ),
+        modifier = Modifier
+            .widthIn(min = 68.dp)
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { this.contentDescription = contentDescription },
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+                color = if (active) Color.Black else Color.White,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+private fun rotateBitmapIfNeeded(bitmap: Bitmap, rotationDegrees: Int): Bitmap {
+    if (rotationDegrees == 0) return bitmap
+    val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
+    return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+}

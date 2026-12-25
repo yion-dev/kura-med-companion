@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Android 13+ monochrome themed icon layer -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,27 A27,27 0 1,1 53.99,27 Z"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.6" />
+
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:rotation="-42">
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M54,36 A9,9 0 0,1 63,45 L63,63 A9,9 0 0,1 45,63 L45,45 A9,9 0 0,1 54,36 Z"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="2.3" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M45,54 L45,45 A9,9 0 0,1 63,45 L63,54 Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M54,60.2 A2.3,2.3 0 1,1 53.99,60.2 Z" />
+    </group>
+</vector>

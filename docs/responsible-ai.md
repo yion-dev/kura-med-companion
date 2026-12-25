@@ -1,0 +1,41 @@
+# Responsible-AI Check
+
+## 1. Why AI is the right tool — and where it isn't
+- **Where AI is genuinely needed:**
+  - Reading messy, curved, glared pharmacy bottles and foil blister strips (`ML Kit Text Recognition` + `4×4` CLAHE foil enhancement).
+  - Segmenting a loose pill held in a bare palm or on a white/patterned table (`pill_segmenter_160.onnx`, `3.36 MB`, `97.9%` IoU vs `40.6%` heuristic).
+  - Visually distinguishing a user's own enrolled tablets/capsules by fine shape, color, texture, and debossed imprint (`MobileNetV3-Large v4` + `ConvNeXt-Femto v6` shutter ensemble, `84.9%` R@1 / `0.9750` AUC on unseen pills).
+- **Where AI is deliberately NOT used (100% deterministic code):**
+  - No generative LLM is ever used to summarize drugs, invent schedules, or give clinical advice — eliminating hallucination risk.
+  - Dosage parsing (`LabelParser.kt`), barcode verification (`PackScannerHelper.kt`), WHO ATC allergy cross-reactivity & G6PD checks (`DrugCatalog.kt`), reminder scheduling (`AlarmManager`), and open-set safety gating (`PillMatcher.decideMatch`) are 100% deterministic, unit-tested code.
+  - The user always reviews and confirms every extracted label field before saving.
+
+## 2. What happens when the AI is wrong (Failure Modes & Mitigations)
+| Failure Mode | Potential Harm | Built-In Safeguard |
+| :--- | :--- | :--- |
+| Visually similar plain white tablets | Confusing two medications | **Open-set margin rejection (`MIN_MARGIN = 0.05`)** + color/shape conflict dampening + stricter single-pill thresholds (`0.62` combined / `0.50` neural) → defaults to **"Not Sure"** instead of guessing. |
+| Scanning a pill not in the user's cabinet | False reassurance on an unknown tablet | Dual-model shutter ensemble (`v4 + ConvNeXt v6`) achieved a clean positive `p10 − p95 = +0.0001` gap and cut unknown-pill false accepts by **33%** (`4.00% → 2.67%` on 300 unseen CURE impostors). |
+| Holding the wrong scheduled pill during an alarm | Taking the wrong dose at that time slot | **Wrong Medicine** red alert explicitly names the pill held vs. the medicine scheduled for that reminder slot. |
+| Blurry, dark, or glared photo | Unreliable matching or misread OCR | Live CameraX quality gates reject blurry/dark/glared frames before enrollment; `4×4` CLAHE + unsharp mask + `0/90/180/270°` imprint OCR; deterministic barcode scanning bypasses OCR errors completely when a barcode is present. |
+| Misread OCR drug name (e.g. `Buprofenn`) | Missing allergy or duplicate-ingredient alert | 3-tier `DrugCatalog` resolution with 1-edit OCR fuzzy repair + combo-drug splitting (`+`/`/`) checks every active ingredient against 88 allergies and 90 conditions (including `G6PD Deficiency`). |
+| Unsaved bottle/blister scanned by mistake | User doesn't know what a loose pack is | `identifyUnenrolledPack` shows **`NOT IN YOUR CABINET · IDENTIFIED`** with offline drug purpose, allergy/duplicate warnings, and spoken summary — never pretending it is an enrolled prescription. |
+
+## 3. Privacy & Data Protection
+- **Zero network capability by architecture:** `android/app/src/main/AndroidManifest.xml` declares **no `INTERNET` permission** at all and sets **`android:allowBackup="false"`**. Even a future code bug cannot accidentally upload patient names, NRIC/clinic labels, pill photos, or Medical ID to any server or cloud backup.
+- **Private local storage only:** Medicines, embeddings, captured label/pill photos, and Medical ID live strictly in Android's sandboxed `filesDir`. Deleting a medicine or tapping **Erase all local data & reset** permanently deletes all associated files.
+- **No external APIs / no third-party telemetry:** Zero analytics SDKs, zero ad SDKs, zero cloud LLM/vision APIs. Sharing a Medical ID summary only happens when the user explicitly taps **Share** via Android's native Share Sheet.
+
+## 4. Fairness & Accessibility
+- **Skin tone & real-home surfaces:** The neural pill segmenter (`pill_segmenter_160.onnx`) was explicitly trained across light, medium, and deep palm skin tones (with palm crease lines), white-on-white counters, wood, dark granite, patterned cloth, and 300 real wild CURE backgrounds — achieving `97.9%` IoU (`100%` pass@0.70) so seniors who hold pills in their hand are served equally well regardless of skin tone or tabletop.
+- **Language inclusivity (Singapore & SEA):** Voice guidance (TTS) and opt-in on-screen UI support **English, Mandarin (`中文`), Malay (`Bahasa Melayu`), and Tamil (`தமிழ்`)**. Label parsing supports **English, Chinese, Malay, and Thai** dosing instructions, backed by official Singapore HSA, Malaysia NPRA, and Thailand NLEM/MoPH drug databases (`7,448` entries).
+- **Low vision & outdoor legibility:** Opt-in **Large (`1.18×`) / Extra-Large (`1.35×`)** text scaling, **High-Contrast Dark**, and **Warm Paper Editorial Daylight Light** (`16.8:1` WCAG AAA ink contrast without harsh blue-white glare), plus large `≥ 48 dp` touch targets and voice-first confirmation on every verdict.
+- **Known fairness gap (disclosed honestly):** Vision training data (`ePillID` + `CURE`) is US-sourced; local Singapore/SEA generic tablets are represented in the text/drug catalog (`7,448` entries) and multi-modal color/shape/imprint pipeline, and collecting local SEA pill photos is our top post-hackathon dataset priority.
+
+## 5. Preventing Over-Reliance
+- Kura explicitly states in onboarding, Terms & Conditions, and low-confidence verdicts that it is an **experimental visual aid, not a certified medical device**.
+- It **never** says `"safe to take"`, never diagnoses conditions, and never alters dosages.
+- Every enrolled pill requires user-captured reference photos and user-confirmed label fields; whenever confidence or margin is borderline, Kura defaults to **"Not Sure — check your bottle label or ask a pharmacist/caregiver"**.
+
+## 6. Sustainability, Cost & Maintenance
+- **Operating cost = `$0 / month`:** Because all inference (ONNX Runtime + ML Kit + TTS) and drug lookups (`623 KB` TSV) run 100% on-device, Kura incurs **zero cloud GPU, API, or server hosting costs** regardless of user count, and works in offline environments (HDB lifts, clinics, rural areas).
+- **Maintenance:** Updating the offline SEA drug catalog is a single reproducible script (`ml/build_sea_drug_catalog.py`) pulling open government datasets (SG `data.gov.sg`, MY `data.gov.my`, TH NLEM/TMT). Model upgrades migrate existing users' saved pill embeddings automatically on-device via `CURRENT_FEATURE_VERSION`.

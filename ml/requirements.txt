@@ -1,0 +1,7 @@
+# PyTorch and torchvision are installed by setup.sh using CPU-only wheels by default.
+# For GPU support, install torch/torchvision from https://pytorch.org/get-started/locally/
+# before installing this file.
+easyocr>=1.7.2
+opencv-python-headless>=4.9
+Pillow>=10.0
+numpy>=1.26

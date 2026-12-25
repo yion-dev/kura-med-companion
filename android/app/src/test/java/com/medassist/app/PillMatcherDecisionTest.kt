@@ -1,0 +1,350 @@
+package com.medassist.app
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PillMatcherDecisionTest {
+
+    private fun med(id: String, name: String) = Medicine(
+        id = id,
+        name = name,
+        dose = "500 mg",
+        schedule = "Twice daily",
+        labelText = "",
+    )
+
+    private fun candidate(med: Medicine, sim: Float, colorSim: Float = 0.90f) = PillCandidate(
+        medicine = med,
+        similarity = sim,
+        neuralSimilarity = sim,
+        colorSimilarity = colorSim,
+        profileSimilarity = 0.85f,
+        shapeSimilarity = 0.90f,
+    )
+
+    @Test
+    fun singlePillGalleryReturnsUncertainInModerateScoreBand() {
+        val met = med("1", "Metformin")
+        val decision = PillMatcher.decideMatch(
+            candidates = listOf(candidate(met, sim = 0.58f, colorSim = 0.88f)),
+            usedNeuralModel = true,
+        )
+        assertEquals(MatchStatus.UNCERTAIN, decision.status)
+        assertNull(decision.matchedMedicine)
+        assertTrue(decision.spokenSummary.contains("not sure", ignoreCase = true))
+    }
+
+    @Test
+    fun singlePillGalleryRejectsDifferentColorEvenWithHighCombinedScore() {
+        val met = med("1", "Metformin")
+        val decision = PillMatcher.decideMatch(
+            candidates = listOf(candidate(met, sim = 0.86f, colorSim = 0.55f)),
+            usedNeuralModel = true,
+        )
+        assertEquals(MatchStatus.UNCERTAIN, decision.status)
+        assertNull(decision.matchedMedicine)
+    }
+
+    @Test
+    fun singlePillGalleryMatchesWhenAboveStrictThresholdAndColorMatches() {
+        val met = med("1", "Metformin")
+        val decision = PillMatcher.decideMatch(
+            candidates = listOf(candidate(met, sim = 0.87f, colorSim = 0.88f)),
+            usedNeuralModel = true,
+        )
+        assertEquals(MatchStatus.MATCH, decision.status)
+        assertEquals(met, decision.matchedMedicine)
+        assertTrue(decision.spokenSummary.contains("verify with the box", ignoreCase = true))
+    }
+
+    @Test
+    fun singlePillGalleryReturnsNoMatchBelowBaseThreshold() {
+        val met = med("1", "Metformin")
+        val decision = PillMatcher.decideMatch(
+            candidates = listOf(candidate(met, sim = 0.50f, colorSim = 0.90f)),
+            usedNeuralModel = true,
+        )
+        assertEquals(MatchStatus.NO_MATCH, decision.status)
+        assertNull(decision.matchedMedicine)
+    }
+
+    @Test
+    fun lowNeuralScoreIsRejectedEvenWhenColorAndShapeMatch() {
+        val met = med("1", "Metformin")
+        val aml = med("2", "Amlodipine")
+        val whiteImpostor = PillCandidate(
+            medicine = met,
+            similarity = 0.70f,
+            neuralSimilarity = 0.38f,
+            colorSimilarity = 0.95f,
+            profileSimilarity = 0.90f,
+            shapeSimilarity = 0.95f,
+        )
+        val decision = PillMatcher.decideMatch(
+            candidates = listOf(whiteImpostor, candidate(aml, 0.40f)),
+            usedNeuralModel = true,
+        )
+        assertEquals(MatchStatus.NO_MATCH, decision.status)
+        assertNull(decision.matchedMedicine)
+    }
+
+    @Test
+    fun multiPillGalleryRequiresMarginAndAcceptsClearWinner() {
+        val a = med("1", "Metformin")
+        val b = med("2", "Amlodipine")
+
+        val uncertain = PillMatcher.decideMatch(
+            candidates = listOf(candidate(a, 0.79f), candidate(b, 0.77f)),
+            usedNeuralModel = true,
+        )
+        assertEquals(MatchStatus.UNCERTAIN, uncertain.status)
+        assertNull(uncertain.matchedMedicine)
+
+        val clear = PillMatcher.decideMatch(
+            candidates = listOf(candidate(a, 0.80f), candidate(b, 0.72f)),
+            usedNeuralModel = true,
+        )
+        assertEquals(MatchStatus.MATCH, clear.status)
+        assertEquals(a, clear.matchedMedicine)
+    }
+
+    @Test
+    fun reminderExpectedMedicineFlagsWrongMedicineAndAcceptsAnySlotMember() {
+        val met = med("1", "Metformin")
+        val aml = med("2", "Amlodipine")
+        val statin = med("3", "Simvastatin")
+
+        // Reminder expects Metformin + Simvastatin, but user held up Amlodipine -> WRONG_MEDICINE!
+        val wrong = PillMatcher.decideMatch(
+            candidates = listOf(candidate(aml, 0.88f), candidate(met, 0.65f)),
+            usedNeuralModel = true,
+            expectedMedicineIds = setOf("1", "3"),
+            expectedMedicineNames = listOf("Metformin", "Simvastatin"),
+        )
+        assertEquals(MatchStatus.WRONG_MEDICINE, wrong.status)
+        assertEquals(aml, wrong.matchedMedicine)
+        assertTrue(wrong.spokenSummary.contains("Amlodipine"))
+        assertTrue(wrong.spokenSummary.contains("Metformin"))
+
+        // Holding up the 2nd medicine in a multi-med reminder slot (Simvastatin) -> MATCH!
+        val rightSecond = PillMatcher.decideMatch(
+            candidates = listOf(candidate(statin, 0.86f), candidate(met, 0.65f)),
+            usedNeuralModel = true,
+            expectedMedicineIds = setOf("1", "3"),
+            expectedMedicineNames = listOf("Metformin", "Simvastatin"),
+        )
+        assertEquals(MatchStatus.MATCH, rightSecond.status)
+        assertEquals(statin, rightSecond.matchedMedicine)
+    }
+
+    @Test
+    fun combineNeuralScorePenalizesColorConflictAndUsesImprintOcr() {
+        // Wrong color impostor with high ImageNet neural floor (0.79) must be pushed well below 0.72.
+        val impostor = PillMatcher.combineNeuralScore(
+            neuralSim = 0.79f,
+            colorSim = 0.15f,
+            shapeSim = 0.55f,
+            queryImprint = "",
+            refImprint = "",
+        )
+        assertTrue("Expected impostor < 0.55, got $impostor", impostor < 0.55f)
+
+        // Two visually identical white round tablets separated cleanly by matching vs conflicting imprints!
+        val sameImprint = PillMatcher.combineNeuralScore(
+            neuralSim = 0.85f,
+            colorSim = 0.92f,
+            shapeSim = 0.96f,
+            queryImprint = "M500",
+            refImprint = "M500",
+        )
+        val diffImprint = PillMatcher.combineNeuralScore(
+            neuralSim = 0.85f,
+            colorSim = 0.92f,
+            shapeSim = 0.96f,
+            queryImprint = "M500",
+            refImprint = "A10",
+        )
+        assertTrue("Matching imprint ($sameImprint) should exceed conflicting ($diffImprint) by >0.20", sameImprint - diffImprint > 0.20f)
+    }
+
+    @Test
+    fun shapeGateBlocksRoundVsOvalLookAlikeFalseMatch() {
+        val met = med("1", "Metformin")
+        val aml = med("2", "Amlodipine")
+
+        // White round impostor (aspect ~1.0) vs white oval Metformin (aspect ~0.59 -> shapeSim = 0.59)
+        val roundVsOval = PillMatcher.combineNeuralScore(
+            neuralSim = 0.65f,
+            colorSim = 0.82f,
+            shapeSim = 0.59f,
+            queryImprint = "",
+            refImprint = "",
+        )
+        assertTrue("Round-vs-oval look-alike ($roundVsOval) must fall below ${PillMatcher.MATCH_THRESHOLD}", roundVsOval < PillMatcher.MATCH_THRESHOLD)
+
+        // Even if a candidate clears 0.72 with a mismatched shape (< 0.74), decideMatch must never auto-confirm MATCH.
+        val mismatchedShape = PillCandidate(
+            medicine = met,
+            similarity = 0.76f,
+            neuralSimilarity = 0.85f,
+            colorSimilarity = 0.88f,
+            profileSimilarity = 0.85f,
+            shapeSimilarity = 0.62f,
+        )
+        val decision = PillMatcher.decideMatch(
+            candidates = listOf(mismatchedShape, candidate(aml, 0.55f)),
+            usedNeuralModel = true,
+        )
+        assertEquals(MatchStatus.UNCERTAIN, decision.status)
+        assertNull(decision.matchedMedicine)
+    }
+
+    @Test
+    fun fuseShutterWithLiveBurstStabilizesFeaturesOnlyWithMultipleLiveFrames() {
+        val shutterNeural = floatArrayOf(1f, 0f, 0f)
+        val shutterColor = floatArrayOf(0f, 1f)
+        val shutterRadial = floatArrayOf(1f, 0f)
+
+        // Single live frame (< 2) is ignored so shaky preview never pollutes high-res shutter.
+        val singleFrame = PillMatcher.LiveFeatureAccumulator(
+            neural = floatArrayOf(0f, 1f, 0f),
+            color = floatArrayOf(1f, 0f),
+            radial = floatArrayOf(0f, 1f),
+            aspect = 0.50f,
+            frames = 1,
+        )
+        val unfused = PillMatcher.fuseShutterWithLiveBurst(
+            shutterNeural, shutterColor, shutterRadial, 0.90f, singleFrame,
+        )
+        assertEquals(1f, unfused.neural[0], 1e-4f)
+        assertEquals(0.90f, unfused.aspect, 1e-4f)
+
+        // >= 2 steady live frames fuse cleanly (0.65 shutter + 0.35 live EMA) and remain L2-normalized.
+        val multiFrame = singleFrame.copy(frames = 3)
+        val fused = PillMatcher.fuseShutterWithLiveBurst(
+            shutterNeural, shutterColor, shutterRadial, 0.90f, multiFrame,
+        )
+        val norm = kotlin.math.sqrt(fused.neural.sumOf { (it * it).toDouble() }).toFloat()
+        assertEquals(1f, norm, 1e-4f)
+        assertTrue("Expected shutter weight > live weight", fused.neural[0] > fused.neural[1])
+        assertEquals(0.65f * 0.90f + 0.35f * 0.50f, fused.aspect, 1e-4f)
+    }
+
+    @Test
+    fun frontVsBackImprintDoesNotSelfPenalizeWhileConflictingWhiteTabletStillPenalizes() {
+        val med = med("1", "Lipitor")
+        val vec = listOf(1f, 0f, 0f)
+        val color = listOf(1f, 0f)
+        val radial = listOf(1f, 0f)
+
+        val frontView = PillPhoto(
+            filePath = "/tmp/front.jpg",
+            colorHist = color,
+            radialProfile = radial,
+            aspectRatio = 0.85f,
+            neuralEmbedding = vec,
+            imprintText = "PFIZER",
+            featureVersion = PillMatcher.CURRENT_FEATURE_VERSION,
+        )
+        val backView = PillPhoto(
+            filePath = "/tmp/back.jpg",
+            colorHist = color,
+            radialProfile = radial,
+            aspectRatio = 0.85f,
+            neuralEmbedding = listOf(0.8f, 0.6f, 0f),
+            imprintText = "100",
+            featureVersion = PillMatcher.CURRENT_FEATURE_VERSION,
+        )
+
+        // Query shows front ("PFIZER"): front view gets +0.10, back view ("100") must NOT get -0.16!
+        val samePill = PillMatcher.scoreMedicineViews(
+            medicine = med,
+            photos = listOf(frontView, backView),
+            qColor = color.toFloatArray(),
+            qRadial = radial.toFloatArray(),
+            qAspect = 0.85f,
+            qNeural = vec.toFloatArray(),
+            qImprint = "PFIZER",
+            useNeural = true,
+        )
+        // Baseline without any imprint text at all:
+        val noImprint = PillMatcher.scoreMedicineViews(
+            medicine = med,
+            photos = listOf(frontView, backView),
+            qColor = color.toFloatArray(),
+            qRadial = radial.toFloatArray(),
+            qAspect = 0.85f,
+            qNeural = vec.toFloatArray(),
+            qImprint = "",
+            useNeural = true,
+        )
+        assertTrue(
+            "Matching front imprint (${samePill.similarity}) must not be dragged below no-imprint baseline (${noImprint.similarity})",
+            samePill.similarity >= noImprint.similarity,
+        )
+
+        // Visually identical wrong white tablet ("A10") conflicts with BOTH "PFIZER" and "100" -> penalized!
+        val wrongPill = PillMatcher.scoreMedicineViews(
+            medicine = med,
+            photos = listOf(frontView, backView),
+            qColor = color.toFloatArray(),
+            qRadial = radial.toFloatArray(),
+            qAspect = 0.85f,
+            qNeural = vec.toFloatArray(),
+            qImprint = "A10",
+            useNeural = true,
+        )
+        assertTrue(
+            "Conflicting imprint (${wrongPill.similarity}) must drop significantly below matching (${samePill.similarity})",
+            samePill.similarity - wrongPill.similarity >= 0.15f,
+        )
+    }
+
+    @Test
+    fun onnxInMemoryRotationMatchesExactClockwiseQuarterTurns() {
+        // 2x2 grid with distinct red channels:
+        // [ 10,  20 ]
+        // [ 30,  40 ]
+        val pixels = intArrayOf(
+            (0xFF shl 24) or (10 shl 16),
+            (0xFF shl 24) or (20 shl 16),
+            (0xFF shl 24) or (30 shl 16),
+            (0xFF shl 24) or (40 shl 16),
+        )
+        fun rNorm(v: Int): Float = ((v / 255f) - 0.485f) / 0.229f
+
+        val buf = java.nio.FloatBuffer.allocate(4 * 3 * 4)
+        for (rot in 0 until 4) {
+            OnnxPillEmbedder.writeNormalizedChw(pixels, size = 2, rotationQuarterTurns = rot, dst = buf, batchIndex = rot)
+        }
+
+        // Batch 0 (0 deg): [10, 20, 30, 40]
+        assertEquals(rNorm(10), buf.get(0), 1e-5f)
+        assertEquals(rNorm(20), buf.get(1), 1e-5f)
+        assertEquals(rNorm(30), buf.get(2), 1e-5f)
+        assertEquals(rNorm(40), buf.get(3), 1e-5f)
+
+        // Batch 1 (90 deg CW): [30, 10, 40, 20]
+        val b1 = 1 * 12
+        assertEquals(rNorm(30), buf.get(b1 + 0), 1e-5f)
+        assertEquals(rNorm(10), buf.get(b1 + 1), 1e-5f)
+        assertEquals(rNorm(40), buf.get(b1 + 2), 1e-5f)
+        assertEquals(rNorm(20), buf.get(b1 + 3), 1e-5f)
+
+        // Batch 2 (180 deg): [40, 30, 20, 10]
+        val b2 = 2 * 12
+        assertEquals(rNorm(40), buf.get(b2 + 0), 1e-5f)
+        assertEquals(rNorm(30), buf.get(b2 + 1), 1e-5f)
+        assertEquals(rNorm(20), buf.get(b2 + 2), 1e-5f)
+        assertEquals(rNorm(10), buf.get(b2 + 3), 1e-5f)
+
+        // Batch 3 (270 deg CW): [20, 40, 10, 30]
+        val b3 = 3 * 12
+        assertEquals(rNorm(20), buf.get(b3 + 0), 1e-5f)
+        assertEquals(rNorm(40), buf.get(b3 + 1), 1e-5f)
+        assertEquals(rNorm(10), buf.get(b3 + 2), 1e-5f)
+        assertEquals(rNorm(30), buf.get(b3 + 3), 1e-5f)
+    }
+}

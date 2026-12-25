@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path name="label_photos_cache" path="label-photos/" />
+    <cache-path name="pill_checks" path="pill-checks/" />
+    <files-path name="label_photos" path="label-photos/" />
+    <files-path name="pill_photos" path="pill-photos/" />
+</paths>

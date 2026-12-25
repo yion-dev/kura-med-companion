@@ -1,0 +1,14 @@
+.DS_Store
+.idea/
+.agents/
+__pycache__/
+*.pyc
+.venv/
+.ipynb_checkpoints/
+ml/data/
+ml/.venv/
+ml/gallery/
+ml/__pycache__/
+ml/checkpoints/**/*.pt
+ml/checkpoints/**/*.onnx
+ml/checkpoints/**/*.onnx.data
