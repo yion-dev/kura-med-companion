@@ -33,7 +33,7 @@ class DualModelEnsembleTest {
 
         val sim = PillMatcher.compatibleNeuralSimilarity(e1, e2.toList())
         assertNotNull(sim)
-        val expected = 0.65f * 0.80f + 0.35f * 0.50f // 0.52 + 0.175 = 0.695
+        val expected = OnnxPillEmbedder.PRIMARY_WEIGHT * 0.80f + OnnxPillEmbedder.SECONDARY_WEIGHT * 0.50f
         assertEquals(expected, sim!!, 1e-4f)
     }
 

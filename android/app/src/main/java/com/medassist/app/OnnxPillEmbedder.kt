@@ -12,22 +12,22 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
- * On-device dual-model pill embedder powered by ONNX Runtime:
- * - Primary (fast live hover + shutter): DINOv2-distilled MobileNetV3-Large v5 FP16-weights
- *   (960-d, 6.09 MB, ~4.2 ms bs1 / 15.7 ms bs4)
- * - Secondary (shutter & enrollment ensemble): ConvNeXt-Femto v6 Multi-Scale FP16-weights
- *   (512-d, 10.29 MB, ~88 ms bs4)
+ * On-device dual-model CNN + ViT pill embedder powered by ONNX Runtime:
+ * - Primary (fast live hover + shutter): DINOv2-Base (308px)-distilled MobileNetV3-Large v6
+ *   FP16-weights (960-d, 288px, 6.06 MB, ~3.8 ms bs1 / 17.4 ms bs4)
+ * - Secondary (shutter & enrollment ensemble): DINOv2-Base (308px)-distilled EVA-02-Tiny ViT
+ *   FP16-weights (512-d, 336px, 12.35 MB, ~267 ms bs4) trained with Direct Feature Alignment + Relational KD
  *
- * Live CameraX hover runs ONLY the fast 960-d MobileNetV3 v5 pass (~4.2 ms).
- * Final shutter verification & pill enrollment reuse the exact same normalized [4, 3, 288, 288]
- * buffer across both models and fuse them into one 1,472-d L2-normalized vector:
- *   E = [sqrt(0.65) * v5_960, sqrt(0.35) * convnext_512]
- * whose dot product equals 0.65 * cos(v5) + 0.35 * cos(convnext) with zero database schema changes.
+ * Live CameraX hover runs ONLY the fast 960-d MobileNetV3 v6 pass (~3.8 ms).
+ * Final shutter verification & pill enrollment run 4-rotation TTA on both models (288px CNN + 336px ViT)
+ * and fuse them into one 1,472-d L2-normalized vector:
+ *   E = [sqrt(0.65) * v6_960, sqrt(0.35) * eva02_512]
+ * whose dot product equals 0.65 * cos(v6) + 0.35 * cos(eva02) with zero schema changes.
  */
 object OnnxPillEmbedder {
     private const val TAG = "OnnxPillEmbedder"
     private const val MODEL_ASSET = "mobilenet_v3_large_embedder.onnx"
-    private const val SECONDARY_MODEL_ASSET = "convnext_femto_v6_embedder.onnx"
+    private const val SECONDARY_MODEL_ASSET = "eva02_tiny_336_embedder.onnx"
     private const val INPUT_NAME = "image"
     private const val DEFAULT_INPUT_SIZE = 224
 
@@ -54,6 +54,7 @@ object OnnxPillEmbedder {
     }
 
     private val scratchHolder = ThreadLocal<ScratchBuffers?>()
+    private val secondaryScratchHolder = ThreadLocal<ScratchBuffers?>()
 
     @Volatile
     private var env: OrtEnvironment? = null
@@ -66,6 +67,9 @@ object OnnxPillEmbedder {
 
     @Volatile
     private var resolvedInputSize: Int = DEFAULT_INPUT_SIZE
+
+    @Volatile
+    private var secondaryInputSize: Int = DEFAULT_INPUT_SIZE
 
     @Volatile
     private var supportsDynamicBatch: Boolean = false
@@ -86,6 +90,12 @@ object OnnxPillEmbedder {
         val existing = scratchHolder.get()
         if (existing != null && existing.inputSize == inputSize) return existing
         return ScratchBuffers(inputSize).also { scratchHolder.set(it) }
+    }
+
+    private fun secondaryScratchFor(inputSize: Int): ScratchBuffers {
+        val existing = secondaryScratchHolder.get()
+        if (existing != null && existing.inputSize == inputSize) return existing
+        return ScratchBuffers(inputSize).also { secondaryScratchHolder.set(it) }
     }
 
     @Synchronized
@@ -119,7 +129,7 @@ object OnnxPillEmbedder {
             env = ortEnv
             session = ortSession
 
-            // Optional secondary ConvNeXt-Femto v6 FP16-weights session for shutter ensemble.
+            // Optional secondary EVA-02-Tiny 336px ViT FP16-weights session for CNN+ViT shutter ensemble.
             runCatching {
                 val secBytes = context.applicationContext.assets.open(SECONDARY_MODEL_ASSET).use { it.readBytes() }
                 val secOpts = OrtSession.SessionOptions().apply {
@@ -134,14 +144,15 @@ object OnnxPillEmbedder {
                 val secInfo = secSession.inputInfo[INPUT_NAME]?.info as? TensorInfo
                 val secN = secInfo?.shape?.getOrNull(0) ?: 1L
                 val secH = secInfo?.shape?.getOrNull(2)?.toInt() ?: resolvedInputSize
-                if (secH == resolvedInputSize) {
+                if (secH in 128..512) {
                     secondarySession = secSession
+                    secondaryInputSize = secH
                     secondarySupportsDynamicBatch = secN <= 0L
                 } else {
                     secSession.close()
                 }
             }.onFailure { err ->
-                Log.w(TAG, "Optional $SECONDARY_MODEL_ASSET not loaded; using solo MobileNetV3 v4.", err)
+                Log.w(TAG, "Optional $SECONDARY_MODEL_ASSET not loaded; using solo MobileNetV3 v6.", err)
             }
 
             ortEnv to ortSession
@@ -171,9 +182,9 @@ object OnnxPillEmbedder {
 
     /**
      * Compute a rotation-invariant L2-normalized embedding across 0, 90, 180, and 270 degree
-     * rotations without allocating rotated bitmaps. Reuses the exact same [4, 3, H, W] input buffer
-     * across MobileNetV3 v4 (960-d) and optional ConvNeXt-Femto v6 (512-d) to emit a single
-     * 1,472-d fused ensemble embedding (0.65 * v4 + 0.35 * ConvNeXt) when both models are loaded.
+     * rotations without allocating rotated bitmaps. Runs MobileNetV3 v6 (960-d, 288px) and optional
+     * EVA-02-Tiny ViT (512-d, 336px) to emit a single 1,472-d fused CNN+ViT ensemble embedding
+     * (0.65 * v6 + 0.35 * EVA-02) when both models are loaded.
      */
     fun embedRotationInvariant(context: Context, croppedBitmap: Bitmap): FloatArray? {
         val (ortEnv, ortSession) = ensureSession(context) ?: return null
@@ -183,7 +194,7 @@ object OnnxPillEmbedder {
 
         val secSession = secondarySession
         var sharedBatchBuf: FloatBuffer? = null
-        if (supportsDynamicBatch || (secSession != null && secondarySupportsDynamicBatch)) {
+        if (supportsDynamicBatch || (secSession != null && secondaryInputSize == inputSize && secondarySupportsDynamicBatch)) {
             val batchBuf = scratch.obtainBatch4Buffer()
             for (rot in 0 until 4) {
                 writeNormalizedChw(scratch.pixels, inputSize, rotationQuarterTurns = rot, dst = batchBuf, batchIndex = rot)
@@ -202,13 +213,31 @@ object OnnxPillEmbedder {
 
         if (secSession == null) return primaryEmb
 
+        val secSize = secondaryInputSize
+        val (secScratch, secBatchBuf) = if (secSize == inputSize) {
+            scratch to sharedBatchBuf
+        } else {
+            val s2 = secondaryScratchFor(secSize)
+            extractCenterCropPixels(croppedBitmap, secSize, s2.pixels)
+            val b2 = if (secondarySupportsDynamicBatch) {
+                s2.obtainBatch4Buffer().also { buf ->
+                    for (rot in 0 until 4) {
+                        writeNormalizedChw(s2.pixels, secSize, rotationQuarterTurns = rot, dst = buf, batchIndex = rot)
+                    }
+                }
+            } else {
+                null
+            }
+            s2 to b2
+        }
+
         val secondaryEmb = runRotationInvariantSession(
             ortEnv = ortEnv,
             ortSession = secSession,
             useBatched = secondarySupportsDynamicBatch,
-            batchBuf = sharedBatchBuf,
-            scratch = scratch,
-            inputSize = inputSize,
+            batchBuf = secBatchBuf,
+            scratch = secScratch,
+            inputSize = secSize,
         )
         return if (secondaryEmb != null && primaryEmb.size == PRIMARY_DIM && secondaryEmb.size == SECONDARY_DIM) {
             fuseEnsembleEmbeddings(primaryEmb, secondaryEmb)
@@ -218,8 +247,8 @@ object OnnxPillEmbedder {
     }
 
     /**
-     * Fuses an L2-normalized primary (960-d MobileNetV3) and secondary (512-d ConvNeXt) embedding
-     * into one L2-normalized 1,472-d vector whose dot product equals 0.65*cos(v4) + 0.35*cos(v6).
+     * Fuses an L2-normalized primary (960-d MobileNetV3 CNN) and secondary (512-d EVA-02-Tiny ViT)
+     * embedding into one L2-normalized 1,472-d vector whose dot product equals 0.65*cos(v6) + 0.35*cos(eva02).
      */
     internal fun fuseEnsembleEmbeddings(primary: FloatArray, secondary: FloatArray): FloatArray {
         val pNorm = l2Normalize(primary.copyOf())

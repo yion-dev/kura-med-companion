@@ -46,13 +46,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.medassist.app.AppDisplayMode
 import com.medassist.app.AppLanguage
 import com.medassist.app.R
+import com.medassist.app.TextSizeScale
 import com.medassist.app.UserProfile
 import com.medassist.app.ui.theme.MedAssistThemeTokens
 
@@ -66,26 +70,35 @@ private val ONBOARDING_BLOOD_TYPES = listOf("O+", "O-", "A+", "A-", "B+", "B-", 
 fun WelcomeOnboardingFlow(
     initialProfile: UserProfile,
     onPreviewVoice: (UserProfile) -> Unit,
+    onProfilePreviewChange: (UserProfile) -> Unit = {},
     onComplete: (UserProfile) -> Unit,
 ) {
     var step by rememberSaveable { mutableIntStateOf(0) }
     var name by rememberSaveable { mutableStateOf(initialProfile.name) }
     var languageCode by rememberSaveable { mutableStateOf(initialProfile.language.code) }
     var slowVoice by rememberSaveable { mutableStateOf(initialProfile.slowVoice) }
+    var displayModeCode by rememberSaveable { mutableStateOf(initialProfile.displayMode.code) }
+    var textSizeCode by rememberSaveable { mutableStateOf(initialProfile.textSize.code) }
     var age by rememberSaveable { mutableStateOf(initialProfile.age) }
     var bloodType by rememberSaveable { mutableStateOf(initialProfile.bloodType) }
     var caregiverName by rememberSaveable { mutableStateOf(initialProfile.caregiverName) }
     var caregiverPhone by rememberSaveable { mutableStateOf(initialProfile.caregiverPhone) }
 
-    fun currentDraftProfile(): UserProfile = initialProfile.copy(
-        name = name.trim(),
-        language = AppLanguage.fromCode(languageCode),
-        slowVoice = slowVoice,
-        age = age.trim(),
-        bloodType = bloodType.trim(),
-        caregiverName = caregiverName.trim(),
-        caregiverPhone = caregiverPhone.trim(),
-    )
+    fun currentDraftProfile(): UserProfile {
+        val chosenLang = AppLanguage.fromCode(languageCode)
+        return initialProfile.copy(
+            name = name.trim(),
+            language = chosenLang,
+            uiLanguage = chosenLang,
+            slowVoice = slowVoice,
+            displayMode = AppDisplayMode.fromCode(displayModeCode),
+            textSize = TextSizeScale.fromCode(textSizeCode),
+            age = age.trim(),
+            bloodType = bloodType.trim(),
+            caregiverName = caregiverName.trim(),
+            caregiverPhone = caregiverPhone.trim(),
+        )
+    }
 
     BackHandler(enabled = step > 0) {
         step = (step - 1).coerceAtLeast(0)
@@ -112,13 +125,27 @@ fun WelcomeOnboardingFlow(
             2 -> OnboardingVoiceStep(
                 selectedLanguage = AppLanguage.fromCode(languageCode),
                 slowVoice = slowVoice,
+                selectedDisplayMode = AppDisplayMode.fromCode(displayModeCode),
+                selectedTextSize = TextSizeScale.fromCode(textSizeCode),
                 onSelectLanguage = { lang ->
                     languageCode = lang.code
-                    onPreviewVoice(currentDraftProfile().copy(language = lang))
+                    val updated = currentDraftProfile().copy(language = lang, uiLanguage = lang)
+                    onProfilePreviewChange(updated)
+                    onPreviewVoice(updated)
                 },
                 onToggleSlowVoice = { slow ->
                     slowVoice = slow
-                    onPreviewVoice(currentDraftProfile().copy(slowVoice = slow))
+                    val updated = currentDraftProfile().copy(slowVoice = slow)
+                    onProfilePreviewChange(updated)
+                    onPreviewVoice(updated)
+                },
+                onSelectDisplayMode = { mode ->
+                    displayModeCode = mode.code
+                    onProfilePreviewChange(currentDraftProfile().copy(displayMode = mode))
+                },
+                onSelectTextSize = { scale ->
+                    textSizeCode = scale.code
+                    onProfilePreviewChange(currentDraftProfile().copy(textSize = scale))
                 },
                 onPreviewVoice = { onPreviewVoice(currentDraftProfile()) },
                 onBack = { step = 1 },
@@ -146,6 +173,7 @@ private fun WelcomeHeroScreen(
     onGetStarted: () -> Unit,
     onQuickStart: () -> Unit,
 ) {
+    val strings = MedAssistStrings.current
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         // Full-bleed moody botanical macro backdrop
         Image(
@@ -233,7 +261,7 @@ private fun WelcomeHeroScreen(
             ) {
                 Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 24.dp)) {
                     Text(
-                        text = "Get started  →",
+                        text = strings.getStarted,
                         style = MaterialTheme.typography.bodyLarge.copy(
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Normal,
@@ -249,7 +277,7 @@ private fun WelcomeHeroScreen(
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
                 Text(
-                    text = "Continue without setup  →",
+                    text = strings.continueWithoutSetup,
                     style = MaterialTheme.typography.bodyMedium.copy(
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Light,
@@ -269,7 +297,8 @@ private fun OnboardingNameStep(
     onContinue: () -> Unit,
 ) {
     val tokens = MedAssistThemeTokens.colors
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    val strings = MedAssistStrings.current
+    Box(modifier = Modifier.fillMaxSize().background(tokens.canvas)) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -285,9 +314,10 @@ private fun OnboardingNameStep(
                 text = "What should we call you?",
                 style = MaterialTheme.typography.displaySmall.copy(
                     fontSize = 28.sp,
-                    fontWeight = FontWeight.Light,
+                    fontWeight = FontWeight.Normal,
                 ),
                 color = tokens.textPrimary,
+                modifier = Modifier.semantics { heading() },
             )
             Spacer(Modifier.height(8.dp))
             Text(
@@ -303,13 +333,13 @@ private fun OnboardingNameStep(
                 value = name,
                 onValueChange = onNameChange,
                 placeholder = "Your name (e.g. Alex)",
-                helper = "Stored privately on this phone",
+                helper = strings.storedPrivately,
             )
 
             Spacer(Modifier.weight(1f))
 
             PrimaryWhitePillButton(
-                text = "Continue",
+                text = strings.continueBtn,
                 onClick = onContinue,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -322,14 +352,30 @@ private fun OnboardingNameStep(
 private fun OnboardingVoiceStep(
     selectedLanguage: AppLanguage,
     slowVoice: Boolean,
+    selectedDisplayMode: AppDisplayMode,
+    selectedTextSize: TextSizeScale,
     onSelectLanguage: (AppLanguage) -> Unit,
     onToggleSlowVoice: (Boolean) -> Unit,
+    onSelectDisplayMode: (AppDisplayMode) -> Unit,
+    onSelectTextSize: (TextSizeScale) -> Unit,
     onPreviewVoice: () -> Unit,
     onBack: () -> Unit,
     onContinue: () -> Unit,
 ) {
     val tokens = MedAssistThemeTokens.colors
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    val strings = MedAssistStrings.current
+    val displayOptions = listOf(
+        AppDisplayMode.OBSIDIAN_DARK to strings.themeObsidianDefault,
+        AppDisplayMode.DAYLIGHT_LIGHT to strings.themeDaylightLight,
+        AppDisplayMode.HIGH_CONTRAST_DARK to strings.themeHighContrastDark,
+    )
+    val textSizeOptions = listOf(
+        TextSizeScale.STANDARD to strings.textStandardDefault,
+        TextSizeScale.LARGE to strings.textLarge,
+        TextSizeScale.EXTRA_LARGE to strings.textExtraLarge,
+    )
+
+    Box(modifier = Modifier.fillMaxSize().background(tokens.canvas)) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -339,84 +385,119 @@ private fun OnboardingVoiceStep(
         ) {
             OnboardingStepTopBar(stepLabel = "2 OF 3", onBack = onBack)
 
-            Spacer(Modifier.height(34.dp))
-
-            Text(
-                text = "Choose your voice",
-                style = MaterialTheme.typography.displaySmall.copy(
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.Light,
-                ),
-                color = tokens.textPrimary,
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "Kura speaks your reminders and pill checks aloud — completely offline.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = tokens.textSecondary,
-            )
-
-            Spacer(Modifier.height(28.dp))
-
-            Text(
-                text = "LANGUAGE",
-                style = MaterialTheme.typography.labelSmall,
-                color = tokens.textMuted,
-            )
-            Spacer(Modifier.height(12.dp))
-            SingleSelectChipRow(
-                options = AppLanguage.entries.map { it.nativeLabel },
-                selected = selectedLanguage.nativeLabel,
-                onSelect = { chosen ->
-                    val lang = AppLanguage.entries.firstOrNull { it.nativeLabel == chosen } ?: AppLanguage.ENGLISH
-                    onSelectLanguage(lang)
-                },
-            )
-
-            Spacer(Modifier.height(26.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(top = 20.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Slower, clearer speech",
-                        style = MaterialTheme.typography.bodyLarge,
+                        text = strings.chooseVoiceAndDisplay,
+                        style = MaterialTheme.typography.displaySmall.copy(
+                            fontSize = 28.sp,
+                            fontWeight = FontWeight.Normal,
+                        ),
                         color = tokens.textPrimary,
+                        modifier = Modifier.semantics { heading() },
                     )
                     Text(
-                        text = "Easier to follow for seniors",
+                        text = "Kura speaks your reminders and pill checks aloud — completely offline.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = tokens.textMuted,
+                        color = tokens.textSecondary,
                     )
                 }
-                Switch(
-                    checked = slowVoice,
-                    onCheckedChange = onToggleSlowVoice,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.Black,
-                        checkedTrackColor = Color.White,
-                        uncheckedThumbColor = tokens.textSecondary,
-                        uncheckedTrackColor = Color.White.copy(alpha = 0.14f),
-                    ),
+
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = strings.onScreenLanguageHeader,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.textMuted,
+                    )
+                    SingleSelectChipRow(
+                        options = AppLanguage.entries.map { it.nativeLabel },
+                        selected = selectedLanguage.nativeLabel,
+                        onSelect = { chosen ->
+                            val lang = AppLanguage.entries.firstOrNull { it.nativeLabel == chosen } ?: AppLanguage.ENGLISH
+                            onSelectLanguage(lang)
+                        },
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = strings.slowerClearerSpeech,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = tokens.textPrimary,
+                        )
+                        Text(
+                            text = strings.slowerSpeechHint,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = tokens.textMuted,
+                        )
+                    }
+                    Switch(
+                        checked = slowVoice,
+                        onCheckedChange = onToggleSlowVoice,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = tokens.pillWhiteFg,
+                            checkedTrackColor = tokens.pillWhiteBg,
+                            uncheckedThumbColor = tokens.textSecondary,
+                            uncheckedTrackColor = tokens.subtleFill,
+                        ),
+                    )
+                }
+
+                HairlinePillButton(
+                    text = strings.previewVoice,
+                    icon = AppIcons.Volume,
+                    onClick = onPreviewVoice,
+                    modifier = Modifier.align(Alignment.Start),
                 )
+
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = strings.themeAndContrast,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.textMuted,
+                    )
+                    SingleSelectChipRow(
+                        options = displayOptions.map { it.second },
+                        selected = displayOptions.first { it.first == selectedDisplayMode }.second,
+                        onSelect = { label ->
+                            val picked = displayOptions.firstOrNull { it.second == label }?.first
+                                ?: AppDisplayMode.OBSIDIAN_DARK
+                            onSelectDisplayMode(picked)
+                        },
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = strings.textSizeHeader,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.textMuted,
+                    )
+                    SingleSelectChipRow(
+                        options = textSizeOptions.map { it.second },
+                        selected = textSizeOptions.first { it.first == selectedTextSize }.second,
+                        onSelect = { label ->
+                            val picked = textSizeOptions.firstOrNull { it.second == label }?.first
+                                ?: TextSizeScale.STANDARD
+                            onSelectTextSize(picked)
+                        },
+                    )
+                }
             }
 
-            Spacer(Modifier.height(24.dp))
-
-            HairlinePillButton(
-                text = "Preview voice",
-                icon = AppIcons.Volume,
-                onClick = onPreviewVoice,
-                modifier = Modifier.align(Alignment.Start),
-            )
-
-            Spacer(Modifier.weight(1f))
-
             PrimaryWhitePillButton(
-                text = "Continue",
+                text = strings.continueBtn,
                 onClick = onContinue,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -440,7 +521,8 @@ private fun OnboardingHealthStep(
     onSkip: () -> Unit,
 ) {
     val tokens = MedAssistThemeTokens.colors
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    val strings = MedAssistStrings.current
+    Box(modifier = Modifier.fillMaxSize().background(tokens.canvas)) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -459,12 +541,13 @@ private fun OnboardingHealthStep(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Your Medical ID",
+                        text = strings.medicalId,
                         style = MaterialTheme.typography.displaySmall.copy(
                             fontSize = 28.sp,
-                            fontWeight = FontWeight.Light,
+                            fontWeight = FontWeight.Normal,
                         ),
                         color = tokens.textPrimary,
+                        modifier = Modifier.semantics { heading() },
                     )
                     Text(
                         text = "Optional details kept privately on this phone for emergencies.",
@@ -517,7 +600,7 @@ private fun OnboardingHealthStep(
             }
 
             PrimaryWhitePillButton(
-                text = "Enter Kura",
+                text = strings.enterKura,
                 onClick = onFinish,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -526,7 +609,7 @@ private fun OnboardingHealthStep(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
             ) {
                 Text(
-                    text = "Skip for now",
+                    text = strings.skipForNow,
                     style = MaterialTheme.typography.bodyMedium,
                     color = tokens.textSecondary,
                 )

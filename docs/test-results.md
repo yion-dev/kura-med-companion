@@ -15,7 +15,13 @@
 | `pill_288_v5_dinokd` (**DINOv2-distilled MobileNetV3**, FP16-wt) | **`84.34%` / `0.9729`** | **`84.06%` / `0.9865`** | **`85.34%` / `0.9166`** | **`83.68%` / `0.9706`** | `-0.0090` | **`6.09 MB`** · **`4.2 / 15.7 ms`** |
 | `ConvNeXt-Femto v6` (Multi-Scale + EMA + LLRD + `m=0.45`) | `81.98%` / `0.9645` | `82.37%` / `0.9832` | `80.60%` / `0.9055` | `81.23%` / `0.9595` | `-0.0412` | `10.29 MB` (FP16-wt) · `15.8 / 88.2 ms` |
 | `65% v4 + 35% ConvNeXt v6` Ensemble *(previous)* | `84.91%` / `0.9750` | `84.66%` / `0.9873` | `85.78%` / `0.9203` | `84.15%` / `0.9725` | `+0.0001` | `21.98 MB` · `4.4 ms` hover / `105 ms` shutter |
-| **`65% v5_dinokd + 35% ConvNeXt v6` Ensemble (Deployed)** | **`84.91%` / `0.9744`** *(70/30: `85.19%`)* | **`84.66%` / `0.9880`** | **`85.78%` / `0.9250`** | **`84.34%` / `0.9716`** *(CURE `84.05%`/`0.9154`)* | `-0.0034` | **`16.38 MB` (-5.6 MB!)** · **`4.2 ms`** hover / `104 ms` shutter |
+| `65% v5_dinokd + 35% ConvNeXt v6` Ensemble *(v0.1.0)* | `84.91%` / `0.9744` | `84.66%` / `0.9880` | `85.78%` / `0.9250` | `84.34%` / `0.9727` | `-0.0034` | `16.38 MB` · `4.2 ms` hover / `104 ms` shutter |
+| `DINOv2-Base` Teacher (`308px`, `87.4M`, Colab L4) | **`90.47%` / `0.9814`** | **`89.98%` / `0.9905`** | **`92.24%` / `0.9482`** *(peak `0.9548`)* | — | — | *Teacher only (not shipped)* |
+| `pill_288_v6_dinob_kd` (**DINOv2-Base-distilled MobileNetV3**, FP16-wt) | **`85.09%` / `0.9777`** | **`85.02%` / `0.9888`** | **`85.34%` / `0.9232`** | **`84.34%` / `0.9748`** | **`+0.0179`** | **`6.06 MB`** · **`3.8 / 18.3 ms`** |
+| `ConvNeXt-Femto v7_dinob_kd` (**DINOv2-Base-distilled**, Multi-Scale FP16-wt) | `84.53%` / `0.9764` | `84.78%` / `0.9856` | `83.62%` / `0.9124` | `83.40%` / `0.9753` | `+0.0043` | `10.26 MB` · `16.0 / 98.5 ms` |
+| `EVA-02-Tiny 336px` (**DINOv2-Base Feature+Rel KD**, ViT FP16-wt) | `82.17%` / `0.9677` | `81.64%` / `0.9840` | `84.05%` / `0.9306` | `81.60%` / `0.9653` | `-0.0307` | `12.35 MB` · `267 ms` bs4 |
+| `55% v6_dinob_kd + 45% ConvNeXt v7_dinob_kd` *(CNN+CNN ablation)* | `85.94%` / `0.9807` | `85.99%` / `0.9896` | `85.78%` / `0.9287` | `85.57%` / `0.9792` *(CURE `84.05%`/`0.9255`)* | `+0.0254` *(messy `+0.0219`)* | `16.32 MB` · `3.8 ms` hover / `~117 ms` shutter |
+| **`65% v6_dinob_kd + 35% EVA-02-Tiny 336px` (Deployed v0.2.0 CNN+ViT)** | **`86.04%` / `0.9783`** | **`85.39%` / `0.9895`** | **`88.36%` / `0.9390`** | **`85.38%` / `0.9759`** *(CURE **`86.21%`/`0.9328`**)* | **`+0.0194`** *(messy **`+0.0138`**)* | **`18.41 MB`** · **`3.8 ms`** hover / `~284 ms` shutter |
 
 ### 1B. Tiny Neural Pill Segmenter (`pill_segmenter_160.onnx`) vs. Heuristic Lab+Sobel Cropper
 
@@ -33,11 +39,16 @@
 | `pill_288_v4` + Neural Segmenter *(open-set)* | `600` / `300` | `92.0%` | `66.3%` | `0.83%` | `4.00%` *(single-pill: `0.34%`)* |
 | `pill_288_v5_dinokd` solo + Neural Seg *(live hover)* | `600` / `300` | **`94.3%`** | **`68.3%`** | `0.83%` | `4.00%` |
 | `v4 + ConvNeXt v6` Ensemble + Neural Seg *(previous)* | `600` / `300` | `94.5%` | `71.5%` | `0.83%` | `2.67%` |
-| **`v5_dinokd + ConvNeXt v6` Ensemble + Neural Seg (Deployed)** | **`600` / `300`** | **`95.3%`** | **`72.7%`** | **`0.83%`** | **`2.67%` (-33% fewer false accepts)** |
+| `v5_dinokd + ConvNeXt v6` Ensemble + Neural Seg *(v0.1.0, seed A)* | `600` / `300` | `95.3%` | `72.7%` | `0.83%` | `2.67%` |
+| `v5_dinokd` solo vs **`v6_dinob_kd` solo** *(paired seed B, live hover)* | `600` / `300` | `90.50%` → **`93.17%`** | `65.00%` → **`66.17%`** | `0.67%` → **`0.00%`** | `4.67%` / `5.00%` |
+| `v5 + cx6 (65/35)` vs `v6 + cx7 (55/45)` *(paired seed B, pre-v12 scorer)* | `600` / `300` | `92.17%` → `93.00%` | `66.83%` → `70.00%` | `0.67%` | `5.00%` → `4.67%` |
+| `v6 + cx7 (55/45)` *(exact Android v12 scorer: Gray-World + Proto + `78/14/08`, `th=0.54`)* | `600` / `300` | `95.00%` | `66.50%` | `0.83%` | `4.00%` |
+| `v6 + EVA-02-Tiny 336px (65/35)` *(exact Android v12 scorer, `th=0.54`)* | `600` / `300` | **`95.83%`** | **`71.50%`** | **`0.00%`** | `4.67%` |
+| **`v6 + EVA-02-Tiny 336px (65/35)` (Deployed v0.2.0, `th=0.52 / n=0.45 / m=0.045`)** | `600` / `300` | **`95.83%`** | **`73.50%` (+7.00%)** | **`0.00%` (0/600)** | **`4.33%`** |
 
 ### 1D. Automated Unit Test Suites
 - **Python ML pipeline (`ml/tests/test_pipeline.py`):** `21 / 21` passing (`make ml-test`).
-- **Android JVM unit tests (`testDebugUnitTest`):** `8 / 8` test suites (`55` tests) passing (`LabelParserTest`, `BlisterPackAndBarcodeTest` incl. English/Chinese/Malay/Thai, `SeaDrugCatalogTest` covering 7,448 drugs & WHO ATC/G6PD checks, `PillMatcherDecisionTest`, `OnnxPillSegmenterLogicTest` incl. PCA OCR derotation, `DualModelEnsembleTest`, `DoseHistoryGroupingTest`, `AccessibilityAndLocalizationTest`).
+- **Android JVM unit tests (`testDebugUnitTest`):** `8 / 8` test suites (`57` tests) passing (`LabelParserTest`, `BlisterPackAndBarcodeTest` incl. English/Chinese/Malay/Thai & GS1 DataMatrix expiry/lot parsing, `SeaDrugCatalogTest` covering 7,448 drugs & WHO ATC/G6PD checks, `PillMatcherDecisionTest` incl. debossed OCR-confusion matching with dose-number protection, `OnnxPillSegmenterLogicTest` incl. PCA OCR derotation, `DualModelEnsembleTest`, `DoseHistoryGroupingTest`, `AccessibilityAndLocalizationTest`).
 
 ---
 

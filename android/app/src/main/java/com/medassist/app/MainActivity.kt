@@ -521,7 +521,20 @@ private fun MedAssistAppContent(
                     } catch (_: Throwable) {
                     }
                 }
-                Triple(mergedText.ifBlank { liveFallbackText }, detectedBarcode.ifBlank { liveFallbackBarcode }, quality)
+                val effectiveBarcode = detectedBarcode.ifBlank { liveFallbackBarcode }
+                val gs1ExpiryLine = PackScannerHelper.parseGs1PharmaBarcode(effectiveBarcode)
+                    ?.takeIf { it.expiryDisplay.isNotBlank() }
+                    ?.let { "EXP ${it.expiryDisplay}" }
+                    .orEmpty()
+                val textWithGs1Expiry = if (gs1ExpiryLine.isNotBlank() && !mergedText.contains(gs1ExpiryLine, ignoreCase = true)) {
+                    listOf(mergedText.ifBlank { liveFallbackText }, gs1ExpiryLine)
+                        .filter { it.isNotBlank() }
+                        .joinToString("\n")
+                } else {
+                    mergedText.ifBlank { liveFallbackText }
+                }
+                val normalizedCode = PackScannerHelper.normalizeProductBarcode(effectiveBarcode)
+                Triple(textWithGs1Expiry, normalizedCode, quality)
             }
 
             busyMessage = null
@@ -1109,6 +1122,9 @@ private fun MedAssistAppContent(
             initialProfile = profile,
             onPreviewVoice = { previewProfile ->
                 speak(GreetingHelper.localizedGreeting(previewProfile), customProfile = previewProfile)
+            },
+            onProfilePreviewChange = { previewProfile ->
+                updateProfile(previewProfile)
             },
             onComplete = { completedProfile ->
                 updateProfile(completedProfile)

@@ -138,28 +138,30 @@ data class LivePillFrameAssessment(
  * 1. EXIF-aware downsampled Bitmap load
  * 2. Blur / brightness / glare quality check
  * 3. Tiny Neural Pill Segmenter (pill_segmenter_160.onnx) with CIE Lab + Sobel fallback
- * 4. Dual-model neural embedding (65% DINOv2-distilled MobileNetV3-Large v5 + 35% ConvNeXt-Femto v6,
- *    1,472-d fused; 70% neural + 20% shadow-resistant 4x6x6 CIE Lab color + 10% PCA shape + imprint OCR)
+ * 4. Dual-model CNN + ViT neural embedding (65% DINOv2-Base-distilled MobileNetV3-Large v6 288px +
+ *    35% EVA-02-Tiny ViT 336px, 1,472-d fused; 78% neural + 14% Gray-World shadow-resistant 4x6x6 CIE Lab
+ *    color + 8% PCA shape + 75/25 enrolled prototype centroid + 5x5 relief imprint OCR)
  * 5. Top-2 view cosine matching with stricter single-pill gates & multi-pill margin safety rejection
  */
 object PillMatcher {
-    // Version 11: DINOv2-distilled Dual-Model Shutter Ensemble (65% MobileNetV3-Large v5_dinokd
-    // FP16-weights [6.09 MB, 4.2 ms] + 35% ConvNeXt-Femto v6 Multi-Scale FP16-weights [10.29 MB]
-    // -> 1,472-d fused embedding; unseen CURE AUC 0.9250, ePillID AUC 0.9880, real CURE Top-1
-    // 95.3%, Auto-Match 72.7%, Unknown FA 2.67%) + 3.36 MB Neural Pill Segmenter + PCA OCR alignment.
-    // Live CameraX hover runs ultra-fast 4.2 ms MobileNetV3 v5_dinokd (94.3% real CURE Top-1)!
-    const val CURRENT_FEATURE_VERSION = 11
-    const val MATCH_THRESHOLD = 0.54f
+    // Version 12: DINOv2-Base (308px, 90.47% R@1 teacher)-distilled CNN+ViT Shutter Ensemble:
+    // 65% MobileNetV3-Large v6_dinob_kd FP16-weights [288px, 6.06 MB, 3.8 ms hover] + 35% EVA-02-Tiny
+    // ViT dinob_kd FP16-weights [336px, 12.35 MB] -> 1,472-d fused embedding (Clean Unseen 86.04% R@1 /
+    // 0.9783 AUC / 88.36% CURE R@1 / +0.0194 zero-overlap gap; Messy Palm/Table 85.38% / 86.21% CURE;
+    // Exact-Android Real CURE 95.83% Top-1 / 73.50% Auto-Match / 0.00% wrong-pill / 4.33% UnkFA) +
+    // 3.36 MB Neural Pill Segmenter + Gray-World color constancy + 75/25 prototype + 5x5 relief OCR.
+    const val CURRENT_FEATURE_VERSION = 12
+    const val MATCH_THRESHOLD = 0.52f
     const val SINGLE_PILL_MATCH_THRESHOLD = 0.62f
     const val SINGLE_PILL_MIN_COLOR_SIM = 0.65f
-    const val MIN_MATCH_NEURAL_SIM = 0.42f
+    const val MIN_MATCH_NEURAL_SIM = 0.45f
     const val SINGLE_PILL_MIN_NEURAL_SIM = 0.50f
     const val MIN_MATCH_COLOR_SIM = 0.42f
     const val MIN_MATCH_SHAPE_SIM = 0.74f
     const val SHAPE_DAMPEN_START = 0.80f
     const val FALLBACK_THRESHOLD = 0.78f
     const val SINGLE_PILL_FALLBACK_THRESHOLD = 0.88f
-    const val MIN_MARGIN = 0.05f
+    const val MIN_MARGIN = 0.045f
 
     private const val CENTER_ROI_FRACTION = 0.68f
     // Shadow-resistant 4x6x6 CIE Lab histogram: coarser L (4 bins) tolerates room shadows while
@@ -915,7 +917,7 @@ object PillMatcher {
             scaled
         }
         val clahe = PackScannerHelper.enhanceFoilForOcr(ocrInput, maxDimension = 256)
-        val enhanced = sharpenGrayscaleBitmap(clahe, amount = 0.55f)
+        val enhanced = enhanceDebossedImprint(clahe, amount = 0.65f)
         return try {
             var bestText = ""
             var bestQuality = -1
@@ -985,35 +987,43 @@ object PillMatcher {
     }
 
     /**
-     * Mild 3x3 unsharp mask on a CLAHE grayscale bitmap to accentuate faint debossed edges.
+     * Enhances faint shadow-only debossed/embossed tablet imprints by blending a 3x3 unsharp mask
+     * with a 5x5 local relief (black-hat/top-hat style) contrast boost around stroke scale (~3-5 px).
      */
-    private fun sharpenGrayscaleBitmap(src: Bitmap, amount: Float = 0.55f): Bitmap {
+    private fun enhanceDebossedImprint(src: Bitmap, amount: Float = 0.65f): Bitmap {
         val w = src.width
         val h = src.height
         val pixels = IntArray(w * h)
         src.getPixels(pixels, 0, w, 0, 0, w, h)
+        val luma = IntArray(pixels.size) { pixels[it] and 0xFF }
         val out = IntArray(pixels.size)
         for (y in 0 until h) {
             val row = y * w
             val yUp = max(0, y - 1) * w
             val yDn = min(h - 1, y + 1) * w
+            val yUp2 = max(0, y - 2) * w
+            val yDn2 = min(h - 1, y + 2) * w
             for (x in 0 until w) {
                 val xL = max(0, x - 1)
                 val xR = min(w - 1, x + 1)
-                val c = pixels[row + x] and 0xFF
-                val avg = (
-                    (pixels[yUp + xL] and 0xFF) +
-                        (pixels[yUp + x] and 0xFF) +
-                        (pixels[yUp + xR] and 0xFF) +
-                        (pixels[row + xL] and 0xFF) +
-                        c +
-                        (pixels[row + xR] and 0xFF) +
-                        (pixels[yDn + xL] and 0xFF) +
-                        (pixels[yDn + x] and 0xFF) +
-                        (pixels[yDn + xR] and 0xFF)
+                val xL2 = max(0, x - 2)
+                val xR2 = min(w - 1, x + 2)
+                val c = luma[row + x]
+                val avg3 = (
+                    luma[yUp + xL] + luma[yUp + x] + luma[yUp + xR] +
+                        luma[row + xL] + c + luma[row + xR] +
+                        luma[yDn + xL] + luma[yDn + x] + luma[yDn + xR]
                     ) / 9f
-                val sharp = (c + amount * (c - avg)).roundToInt().coerceIn(0, 255)
-                out[row + x] = (0xFF shl 24) or (sharp shl 16) or (sharp shl 8) or sharp
+                // Sparse 5x5 ring background estimate highlights debossed grooves & raised ridges.
+                val ring5 = (
+                    luma[yUp2 + xL2] + luma[yUp2 + x] + luma[yUp2 + xR2] +
+                        luma[row + xL2] + luma[row + xR2] +
+                        luma[yDn2 + xL2] + luma[yDn2 + x] + luma[yDn2 + xR2]
+                    ) / 8f
+                val unsharp = c + amount * (c - avg3)
+                val relief = 0.45f * (c - ring5)
+                val v = (unsharp + relief).roundToInt().coerceIn(0, 255)
+                out[row + x] = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
             }
         }
         return Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
@@ -1375,7 +1385,7 @@ object PillMatcher {
         val liveWeight = 1f - shutterWeight
         val fusedNeural = if (shutterNeural.size == OnnxPillEmbedder.ENSEMBLE_DIM && liveBurst.neural.size == OnnxPillEmbedder.PRIMARY_DIM) {
             // Blend fast 960-d MobileNetV3 live EMA into the primary 960-d slice while preserving
-            // the 512-d ConvNeXt v6 shutter slice at exact 65/35 ensemble weighting.
+            // the 512-d EVA-02-Tiny ViT shutter slice at exact 65/35 CNN+ViT ensemble weighting.
             val pDim = OnnxPillEmbedder.PRIMARY_DIM
             val sDim = OnnxPillEmbedder.SECONDARY_DIM
             val shutterPrimary = l2Normalize(shutterNeural.copyOfRange(0, pDim))
@@ -1504,9 +1514,9 @@ object PillMatcher {
 
     /**
      * Computes cosine similarity between query and reference neural embeddings:
-     * - Full 1,472-d vs 1,472-d -> exact 0.65*cos(MobileNetV3) + 0.35*cos(ConvNeXt) ensemble similarity.
+     * - Full 1,472-d vs 1,472-d -> exact 0.65*cos(MobileNetV3 v6) + 0.35*cos(EVA-02-Tiny ViT) ensemble similarity.
      * - Fast 960-d live hover vs 1,472-d enrolled ensemble -> L2-normalizes the primary 960-d slice
-     *   so live CameraX hover stays ultra-fast (4.2 ms) with full MobileNetV3 v5_dinokd precision.
+     *   so live CameraX hover stays ultra-fast (3.8 ms) with full MobileNetV3 v6 precision.
      */
     internal fun compatibleNeuralSimilarity(query: FloatArray, ref: List<Float>): Float? {
         if (!isNeuralSizeCompatible(query.size, ref.size)) return null
@@ -1528,18 +1538,87 @@ object PillMatcher {
         return if (denom > 1e-6) (dot / denom).toFloat().coerceIn(-1f, 1f) else 0f
     }
 
+    /**
+     * Maps classic debossed-imprint OCR glyph twins (O<->0, I/L<->1, S<->5, B<->8, Z<->2) to a
+     * shared canonical character while preserving distinct dose digits (e.g. 5 != 6 != 8).
+     */
+    private fun canonicalizeImprintToken(token: String): String {
+        val sb = StringBuilder(token.length)
+        for (ch in token) {
+            sb.append(
+                when (ch) {
+                    'O' -> '0'
+                    'I', 'L' -> '1'
+                    'S' -> '5'
+                    'B' -> '8'
+                    'Z' -> '2'
+                    else -> ch
+                },
+            )
+        }
+        return sb.toString()
+    }
+
+    private fun imprintTokensEquivalent(a: String, b: String): Boolean {
+        if (a == b) return true
+        if (a.length < 3 || b.length < 3) return false
+        val ca = canonicalizeImprintToken(a)
+        val cb = canonicalizeImprintToken(b)
+        if (ca == cb) {
+            // Guard against pure-digit ambiguity: require same length and never confuse two
+            // different explicit numeric strings (e.g. "500" vs "800" already fail ca == cb).
+            return true
+        }
+        // For >=4-char tokens, allow 1-character OCR slip (e.g. "PFIZER" vs "PFIZFR", "M500" vs "W500")
+        // ONLY when every explicit digit sequence matches exactly (never confuse "MET500" vs "MET850").
+        if (ca.length >= 4 && cb.length >= 4 && abs(ca.length - cb.length) <= 1) {
+            val digitsA = a.filter { it.isDigit() }
+            val digitsB = b.filter { it.isDigit() }
+            if (digitsA.isNotEmpty() && digitsB.isNotEmpty() && digitsA != digitsB) {
+                return false
+            }
+            return levenshteinDistance(ca, cb) <= 1
+        }
+        return false
+    }
+
+    private fun levenshteinDistance(a: String, b: String): Int {
+        if (a == b) return 0
+        if (a.isEmpty()) return b.length
+        if (b.isEmpty()) return a.length
+        var prev = IntArray(b.length + 1) { it }
+        var curr = IntArray(b.length + 1)
+        for (i in 1..a.length) {
+            curr[0] = i
+            val ca = a[i - 1]
+            for (j in 1..b.length) {
+                val cost = if (ca == b[j - 1]) 0 else 1
+                curr[j] = minOf(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost)
+            }
+            val tmp = prev
+            prev = curr
+            curr = tmp
+        }
+        return prev[b.length]
+    }
+
     internal fun imprintsMatch(queryImprint: String, refImprint: String): Boolean {
         if (queryImprint.length < 2 || refImprint.length < 2) return false
-        val qTokens = queryImprint.split(" ").filter { it.length >= 2 }.toSet()
-        val rTokens = refImprint.split(" ").filter { it.length >= 2 }.toSet()
-        return qTokens.intersect(rTokens).isNotEmpty() ||
+        val qTokens = queryImprint.split(" ").filter { it.length >= 2 }
+        val rTokens = refImprint.split(" ").filter { it.length >= 2 }
+        if (qTokens.any { qt -> rTokens.any { rt -> imprintTokensEquivalent(qt, rt) } }) {
+            return true
+        }
+        val qCompact = queryImprint.replace(" ", "")
+        val rCompact = refImprint.replace(" ", "")
+        return imprintTokensEquivalent(qCompact, rCompact) ||
             queryImprint.contains(refImprint) || refImprint.contains(queryImprint)
     }
 
     /**
-     * Combines 70% fine-tuned MobileNetV3 + 20% shadow-resistant Lab color + 10% PCA shape,
-     * applies color/shape conflict dampening to suppress look-alikes, and incorporates
-     * pill-imprint OCR match/conflict when readable on both sides.
+     * Combines 78% fine-tuned neural embedding + 14% Gray-World shadow-resistant Lab color +
+     * 8% PCA shape, applies color/shape conflict dampening to suppress look-alikes, and
+     * incorporates pill-imprint OCR match/conflict when readable on both sides.
      *
      * [penalizeImprintMismatch] should be true only when the query imprint conflicts with ALL
      * enrolled views of a medicine that have readable imprints, preventing front-vs-back
@@ -1553,7 +1632,7 @@ object PillMatcher {
         refImprint: String,
         penalizeImprintMismatch: Boolean = true,
     ): Float {
-        var score = 0.70f * neuralSim + 0.20f * colorSim + 0.10f * shapeSim
+        var score = 0.78f * neuralSim + 0.14f * colorSim + 0.08f * shapeSim
 
         // Conflict dampening: wrong color or different pill silhouette (e.g. round vs oval)
         // must never ride ImageNet's ~0.78 white-tablet floor.
@@ -1631,7 +1710,7 @@ object PillMatcher {
             return PillCandidate(medicine, 0f, null, 0f, 0f, 0f)
         }
         val top1 = scored[0]
-        val aggSim = if (scored.size >= 2) {
+        val top2Sim = if (scored.size >= 2) {
             0.70f * top1.combined + 0.30f * scored[1].combined
         } else {
             top1.combined
@@ -1646,10 +1725,51 @@ object PillMatcher {
         } else {
             top1.shape
         }
+
+        // Enrolled prototype centroid blending (75% top-2 view + 25% unit-normalized centroid across
+        // all compatible enrolled views): suppresses single-angle noise & boosts Top-1 + Auto-Match.
+        var aggSim = top2Sim
+        var aggNeural = top1.neural
+        if (useNeural && scored.size >= 2) {
+            val compatRefs = photos.map { it.neuralEmbedding }.filter { isNeuralSizeCompatible(qNeural.size, it.size) }
+            if (compatRefs.size >= 2) {
+                val targetDim = min(qNeural.size, compatRefs.minOf { it.size })
+                val centroid = FloatArray(targetDim)
+                for (refVec in compatRefs) {
+                    var normSq = 0.0
+                    for (i in 0 until targetDim) {
+                        val v = refVec[i].toDouble()
+                        normSq += v * v
+                    }
+                    val invNorm = if (normSq > 1e-12) (1.0 / sqrt(normSq)).toFloat() else 0f
+                    for (i in 0 until targetDim) {
+                        centroid[i] += refVec[i] * invNorm
+                    }
+                }
+                val protoNeural = compatibleNeuralSimilarity(qNeural, centroid.toList())
+                if (protoNeural != null) {
+                    val protoRefImprint = when {
+                        allReadableImprintsConflict -> readableRefImprints.first()
+                        qImprint.length >= 2 && readableRefImprints.any { imprintsMatch(qImprint, it) } -> qImprint
+                        else -> ""
+                    }
+                    val protoCombined = combineNeuralScore(
+                        neuralSim = protoNeural,
+                        colorSim = aggColor,
+                        shapeSim = aggShape,
+                        queryImprint = qImprint,
+                        refImprint = protoRefImprint,
+                        penalizeImprintMismatch = allReadableImprintsConflict,
+                    )
+                    aggSim = 0.75f * top2Sim + 0.25f * protoCombined
+                    aggNeural = 0.75f * (top1.neural ?: protoNeural) + 0.25f * protoNeural
+                }
+            }
+        }
         return PillCandidate(
             medicine = medicine,
             similarity = aggSim.coerceIn(0f, 1f),
-            neuralSimilarity = top1.neural?.coerceIn(0f, 1f),
+            neuralSimilarity = aggNeural?.coerceIn(0f, 1f),
             colorSimilarity = aggColor.coerceIn(0f, 1f),
             profileSimilarity = top1.profile.coerceIn(0f, 1f),
             shapeSimilarity = aggShape.coerceIn(0f, 1f),
@@ -1763,6 +1883,25 @@ object PillMatcher {
         val tmpA = FloatArray(1)
         val tmpB = FloatArray(1)
 
+        // Gentle Gray-World illuminant color constancy across the cropped frame (clamped [0.80, 1.25],
+        // blended 60/40) to stabilize Lab chromaticity between warm tungsten & cool LED room lighting.
+        var sumR = 0.0
+        var sumG = 0.0
+        var sumB = 0.0
+        for (c in pixels) {
+            sumR += (c shr 16) and 0xFF
+            sumG += (c shr 8) and 0xFF
+            sumB += c and 0xFF
+        }
+        val invN = 1.0 / max(1, pixels.size)
+        val meanR = (sumR * invN).toFloat()
+        val meanG = (sumG * invN).toFloat()
+        val meanB = (sumB * invN).toFloat()
+        val meanGray = (meanR + meanG + meanB) / 3f
+        val gainR = if (meanGray >= 10f) 0.40f + 0.60f * (meanGray / max(1f, meanR)).coerceIn(0.80f, 1.25f) else 1f
+        val gainG = if (meanGray >= 10f) 0.40f + 0.60f * (meanGray / max(1f, meanG)).coerceIn(0.80f, 1.25f) else 1f
+        val gainB = if (meanGray >= 10f) 0.40f + 0.60f * (meanGray / max(1f, meanB)).coerceIn(0.80f, 1.25f) else 1f
+
         for (y in 0 until size) {
             val dy = y - cy
             for (x in 0 until size) {
@@ -1773,7 +1912,10 @@ object PillMatcher {
                 if (!includePixel) continue
 
                 val c = pixels[idx]
-                rgbToLab((c shr 16) and 0xFF, (c shr 8) and 0xFF, c and 0xFF, tmpL, tmpA, tmpB, 0)
+                val rBal = (((c shr 16) and 0xFF) * gainR).roundToInt().coerceIn(0, 255)
+                val gBal = (((c shr 8) and 0xFF) * gainG).roundToInt().coerceIn(0, 255)
+                val bBal = ((c and 0xFF) * gainB).roundToInt().coerceIn(0, 255)
+                rgbToLab(rBal, gBal, bBal, tmpL, tmpA, tmpB, 0)
                 val lVal = tmpL[0]
                 val aVal = tmpA[0]
                 val bVal = tmpB[0]

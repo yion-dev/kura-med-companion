@@ -213,8 +213,10 @@ object LabelParser {
         medicines: List<Medicine>,
         expectedMedicineIds: Set<String> = emptySet(),
         language: AppLanguage = AppLanguage.ENGLISH,
+        today: java.time.LocalDate = java.time.LocalDate.now(),
     ): BottleMatchResult? {
-        val norm = PackScannerHelper.normalizeProductBarcode(rawBarcode)
+        val gs1 = PackScannerHelper.parseGs1PharmaBarcode(rawBarcode, today = today)
+        val norm = gs1?.canonicalProductCode ?: PackScannerHelper.normalizeProductBarcode(rawBarcode)
         if (norm.isEmpty() || medicines.isEmpty()) return null
 
         val matching = medicines.filter { med ->
@@ -227,13 +229,27 @@ object LabelParser {
         val med = matching.first()
         val expectedNames = medicines.filter { it.id in expectedMedicineIds }.map { it.name }
         val candidates = listOf(BottleCandidateScore(med, 1.0f))
+        val expiredPrefix = if (gs1?.isExpired == true && gs1.expiryDisplay.isNotBlank()) {
+            "Warning: this pack expired on ${gs1.expiryDisplay}. Please check with a pharmacist before taking it. "
+        } else {
+            ""
+        }
+        val detectedMeta = buildString {
+            append("Barcode $norm")
+            if (gs1 != null && gs1.expiryDisplay.isNotBlank()) {
+                append(if (gs1.isExpired) " · EXPIRED ${gs1.expiryDisplay}" else " · EXP ${gs1.expiryDisplay}")
+            }
+            if (gs1 != null && gs1.lot.isNotBlank()) {
+                append(" · Lot ${gs1.lot}")
+            }
+        }
 
         if (expectedMedicineIds.isNotEmpty() && med.id !in expectedMedicineIds) {
             return BottleMatchResult(
                 status = MatchStatus.WRONG_MEDICINE,
                 matchedMedicine = med,
-                detectedText = "Barcode $norm",
-                spokenSummary = VoicePhrases.wrongMedicine(language, med.name, expectedNames),
+                detectedText = detectedMeta,
+                spokenSummary = expiredPrefix + VoicePhrases.wrongMedicine(language, med.name, expectedNames),
                 candidates = candidates,
             )
         }
@@ -242,8 +258,8 @@ object LabelParser {
         return BottleMatchResult(
             status = MatchStatus.MATCH,
             matchedMedicine = med,
-            detectedText = "Barcode $norm",
-            spokenSummary = VoicePhrases.matchConfirmed(language, med.name, doseAndQty, med.schedule),
+            detectedText = detectedMeta,
+            spokenSummary = expiredPrefix + VoicePhrases.matchConfirmed(language, med.name, doseAndQty, med.schedule),
             candidates = candidates,
         )
     }

@@ -717,9 +717,9 @@ fun ObsidianCenterCameraDock(
                 }
             }
             Text(
-                text = "SCAN",
+                text = strings.scanShort,
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 10.sp,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                     letterSpacing = 0.8.sp,
                 ),
@@ -747,19 +747,24 @@ private fun DockTabItem(
             .heightIn(min = 50.dp)
             .clip(RoundedCornerShape(12.dp))
             .clickable(role = Role.Tab, onClick = onClick)
-            .padding(vertical = 6.dp),
+            .semantics(mergeDescendants = true) {
+                selected = active
+                contentDescription = label
+            }
+            .padding(horizontal = 2.dp, vertical = 6.dp),
     ) {
         AppIcon(
             icon = tab.icon,
-            contentDescription = label,
+            contentDescription = null,
             size = 22.dp,
             tint = if (active) tokens.textPrimary else tokens.textMuted,
         )
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
             color = if (active) tokens.textPrimary else tokens.textMuted,
             maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis,
         )
     }

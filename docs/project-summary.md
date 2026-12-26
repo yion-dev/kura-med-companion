@@ -46,7 +46,7 @@ There's no shortage of apps. Seniors just don't use them, and none of them check
 |---|---|---|---|
 | Read labels, blister packs & barcodes | **ML Kit Text Recognition** (Latin + opt-in Chinese) + **ML Kit Barcode Scanning** + `4×4` CLAHE foil enhancer + deterministic `LabelParser.kt` & `7,448`-drug SEA catalog | Bundled · `< 1 ms` parse | On the phone |
 | Segment pill from palm / tabletop | **Tiny Neural Pill Segmenter** (`pill_segmenter_160.onnx`, Truncated MobileNetV3-Large FPN) | `3.36 MB` · `2.3 ms` | On the phone |
-| Verify pill identity & imprint | **DINOv2-distilled MobileNetV3-Large (`v5_dinokd`)** (`4.2 ms` live hover, `65%` shutter) + **`ConvNeXt-Femto v6`** (`35%` shutter) + `4×6×6` Lab color + PCA shape + PCA-aligned `0/180/90/270°` imprint OCR | `16.38 MB` · `4.2 ms` hover / `~104 ms` shutter | On the phone |
+| Verify pill identity & imprint | **DINOv2-Base-distilled MobileNetV3-Large (`v6_dinob_kd`, 288px CNN)** (`3.8 ms` live hover, `65%` shutter) + **DINOv2-Base-distilled `EVA-02-Tiny` (`336px` ViT)** (`35%` shutter) + Gray-World `4×6×6` Lab color + PCA shape + `75/25` prototype centroid + `5×5` relief & confusion-aware `0/180/90/270°` imprint OCR | `18.41 MB` · `3.8 ms` hover / `~284 ms` shutter | On the phone |
 | Speak results & alarms | **Android On-Device Text-to-Speech** (`EN / 中文 / BM / தமிழ்`) | System | On the phone |
 
 **Where AI is deliberately *not* used:** No generative LLM is ever used — dosage parsing, WHO ATC allergy & G6PD checks, reminder alarms, and open-set safety gating (`PillMatcher.decideMatch`) are 100% deterministic, unit-tested code. A person always confirms every extracted label field, and Kura never says a pill is "safe to take".
@@ -56,9 +56,9 @@ There's no shortage of apps. Seniors just don't use them, and none of them check
 ## Verified Benchmark Results (Unseen Pill Classes)
 
 - **Neural Pill Segmenter:** **`0.9792` Mean IoU** / **`100.0%`** pass@0.70 across 400 unseen pills on palms, white counters, and patterned surfaces (up from `0.4059` heuristic).
-- **Dual-Model Shutter Ensemble (`v5_dinokd + ConvNeXt v6`):** **`84.91%` R@1 / `0.9744` AUC** on 165 strictly unseen pill classes (`85.78%` / `0.9250` wild CURE).
-- **Real Uncropped Smartphone 10-Pill Cabinet (600 in-cabinet + 300 unknown impostors):** **`95.3%` Top-1**, **`72.7%` confident auto-match**, **`0.83%` wrong-pill rate**, and **`2.67%` unknown impostor false accept** (`0.34%` in single-pill cabinets).
-- **Automated Tests:** `21/21` Python ML unit tests + `55/55` Android JVM unit tests passing.
+- **Dual-Model CNN + ViT Shutter Ensemble (`65% v6_dinob_kd + 35% EVA-02-Tiny 336px`):** **`86.04%` R@1 / `0.9783` AUC / `+0.0194` zero-overlap gap** on 165 strictly unseen pill classes (**`88.36%` / `0.9390` wild CURE**, **`86.21%` / `0.9328` messy palm/table CURE**).
+- **Real Uncropped Smartphone 10-Pill Cabinet (600 in-cabinet + 300 unknown impostors, exact Android `v12` scorer):** **`95.83%` Top-1**, **`73.50%` Auto-Match** (`+7.00%` over `v6 + ConvNeXt v7`), **`0.00%` wrong-pill auto-match rate (0/600)**, and **`4.33%`** unknown-impostor false accept rate.
+- **Automated Tests:** `21/21` Python ML unit tests + `57/57` Android JVM unit tests passing.
 - **Next Validation:** Manual 20+ real local Singapore/SEA labels & pills and 8+ human usability sessions logged in [`docs/test-results.md`](test-results.md).
 
 ---
@@ -66,7 +66,7 @@ There's no shortage of apps. Seniors just don't use them, and none of them check
 ## Responsible AI
 
 - **Zero LLM Hallucinations (`0%`):** Strictly deterministic parsing, verified government drug tables, and mandatory user confirmation.
-- **Safety-First Refusal:** Low confidence, color/shape conflicts, or narrow margins (`< 0.05`) default to **"Not Sure"**.
+- **Safety-First Refusal:** Low confidence, color/shape conflicts, or narrow margins (`< 0.045`) default to **"Not Sure"**.
 - **Privacy by Architecture:** No `INTERNET` permission and `android:allowBackup="false"` in `AndroidManifest.xml`.
 - **Accessibility & Fairness:** Trained across skin tones & surfaces, 4 local languages, Large/Extra-Large text, High-Contrast Dark, and Warm Paper Daylight Light.
 - **Zero Running Cost (`$0/month`):** Runs offline with no servers or API keys.

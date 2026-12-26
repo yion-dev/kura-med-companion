@@ -4,7 +4,7 @@
 - **Where AI is genuinely needed:**
   - Reading messy, curved, glared pharmacy bottles and foil blister strips (`ML Kit Text Recognition` + `4×4` CLAHE foil enhancement).
   - Segmenting a loose pill held in a bare palm or on a white/patterned table (`pill_segmenter_160.onnx`, `3.36 MB`, `97.9%` IoU vs `40.6%` heuristic).
-  - Visually distinguishing a user's own enrolled tablets/capsules by fine shape, color, texture, and debossed imprint (`MobileNetV3-Large v5_dinokd` + `ConvNeXt-Femto v6` shutter ensemble, `84.91%` R@1 / `0.9744` AUC on unseen pills, `95.3%` real uncropped CURE Top-1).
+  - Visually distinguishing a user's own enrolled tablets/capsules by fine shape, color, texture, and debossed imprint (`65% MobileNetV3-Large v6_dinob_kd 288px CNN + 35% EVA-02-Tiny 336px ViT` shutter ensemble: `86.04%` R@1 / `0.9783` AUC / `88.36%` wild CURE R@1 / `+0.0194` zero-overlap gap on unseen pills).
 - **Where AI is deliberately NOT used (100% deterministic code):**
   - No generative LLM is ever used to summarize drugs, invent schedules, or give clinical advice — eliminating hallucination risk.
   - Dosage parsing (`LabelParser.kt`), barcode verification (`PackScannerHelper.kt`), WHO ATC allergy cross-reactivity & G6PD checks (`DrugCatalog.kt`), reminder scheduling (`AlarmManager`), and open-set safety gating (`PillMatcher.decideMatch`) are 100% deterministic, unit-tested code.
@@ -13,8 +13,8 @@
 ## 2. What happens when the AI is wrong (Failure Modes & Mitigations)
 | Failure Mode | Potential Harm | Built-In Safeguard |
 | :--- | :--- | :--- |
-| Visually similar plain white tablets | Confusing two medications | **Open-set margin rejection (`MIN_MARGIN = 0.05`)** + color/shape conflict dampening + stricter single-pill thresholds (`0.62` combined / `0.50` neural) → defaults to **"Not Sure"** instead of guessing. |
-| Scanning a pill not in the user's cabinet | False reassurance on an unknown tablet | Dual-model shutter ensemble (`v5_dinokd + ConvNeXt v6`) cut unknown-pill false accepts by **33%** (`4.00% → 2.67%` on 300 unseen CURE impostors; `0.34%` in single-pill cabinets) while keeping wrong-pill confusion at `0.83%`. |
+| Visually similar plain white tablets | Confusing two medications | **Open-set margin rejection (`MIN_MARGIN = 0.045`, `MIN_MATCH_NEURAL_SIM = 0.45`)** + Gray-World color/shape conflict dampening + stricter single-pill thresholds (`0.62` combined / `0.50` neural) → defaults to **"Not Sure"** instead of guessing. |
+| Scanning a pill not in the user's cabinet | False reassurance on an unknown tablet | Dual-model CNN + ViT shutter ensemble (`65% v6_dinob_kd + 35% EVA-02-Tiny 336px`) achieves a positive **`+0.0194`** zero-overlap gap (`+0.0138` messy palm/table), **`0.00%` wrong-pill auto-match rate (0/600)**, and `4.33%` unknown-impostor FA on real uncropped CURE cabinets. |
 | Holding the wrong scheduled pill during an alarm | Taking the wrong dose at that time slot | **Wrong Medicine** red alert explicitly names the pill held vs. the medicine scheduled for that reminder slot. |
 | Blurry, dark, or glared photo | Unreliable matching or misread OCR | Live CameraX quality gates reject blurry/dark/glared frames before enrollment; `4×4` CLAHE + unsharp mask + `0/90/180/270°` imprint OCR; deterministic barcode scanning bypasses OCR errors completely when a barcode is present. |
 | Misread OCR drug name (e.g. `Buprofenn`) | Missing allergy or duplicate-ingredient alert | 3-tier `DrugCatalog` resolution with 1-edit OCR fuzzy repair + combo-drug splitting (`+`/`/`) checks every active ingredient against 88 allergies and 90 conditions (including `G6PD Deficiency`). |

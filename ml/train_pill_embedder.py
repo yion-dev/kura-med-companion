@@ -92,18 +92,21 @@ class TimmBNNeckBackbone(nn.Module):
         drop_path_rate: float = 0.10,
         neck_dropout: float = 0.15,
         multiscale: bool = False,
+        image_size: int | None = None,
     ) -> None:
         super().__init__()
         import timm
 
         self.backbone_name = backbone_name
         self.multiscale = multiscale
-        self.encoder = timm.create_model(
-            backbone_name,
-            pretrained=pretrained,
-            num_classes=0,
-            drop_path_rate=drop_path_rate,
-        )
+        create_kwargs: dict = {
+            "pretrained": pretrained,
+            "num_classes": 0,
+            "drop_path_rate": drop_path_rate,
+        }
+        if image_size is not None and any(k in backbone_name.lower() for k in ("eva", "vit", "deit", "swin")):
+            create_kwargs["img_size"] = int(image_size)
+        self.encoder = timm.create_model(backbone_name, **create_kwargs)
         in_features = int(self.encoder.num_features)
         if embed_dim > 0:
             bn = nn.BatchNorm1d(embed_dim)
@@ -287,6 +290,7 @@ def load_backbone_from_checkpoint(checkpoint_path: Path) -> tuple[nn.Module, dic
             drop_path_rate=0.0,
             neck_dropout=0.0,
             multiscale=multiscale,
+            image_size=int(meta["image_size"]) if "image_size" in meta else None,
         )
     model.load_state_dict(sd, strict=True)
     return model, meta
@@ -694,6 +698,7 @@ def build_backbone(
     drop_path_rate: float = 0.10,
     multiscale: bool = False,
     unfreeze_blocks: int = 6,
+    image_size: int | None = None,
 ) -> tuple[nn.Module, int]:
     if init_checkpoint is not None:
         ckpt = torch.load(init_checkpoint, map_location="cpu", weights_only=True)
@@ -727,6 +732,7 @@ def build_backbone(
                 embed_dim=out_dim,
                 drop_path_rate=drop_path_rate,
                 multiscale=use_ms,
+                image_size=image_size,
             )
             strict_load = (out_dim == ckpt_embed_dim) and (use_ms == ckpt_multiscale)
             out_dim = model.embedding_dim
@@ -760,6 +766,7 @@ def build_backbone(
         embed_dim=embed_dim,
         drop_path_rate=drop_path_rate,
         multiscale=multiscale,
+        image_size=image_size,
     )
     return model, model.embedding_dim
 
@@ -924,6 +931,7 @@ def main() -> int:
     parser.add_argument("--reset-lr", action="store_true", help="With --resume: restore backbone + arcface weights, but start a fresh epoch/LR cosine schedule (ideal for Stage-2 low-LR polish)")
     parser.add_argument("--teacher-checkpoint", type=Path, default=None, help="Optional frozen teacher pill embedder checkpoint for relational similarity distillation")
     parser.add_argument("--distill-weight", type=float, default=3.0, help="Base weight for relational distillation loss when --teacher-checkpoint is set (cosine-decays to 25%)")
+    parser.add_argument("--feature-kd-weight", type=float, default=0.0, help="Optional direct feature-alignment cosine KD weight via a train-only linear projector (cosine-decays to 25%; discarded at export)")
     parser.add_argument("--distill-temp", type=float, default=0.10, help="Softmax temperature for relational neighbor KL distillation")
     parser.add_argument("--epochs", type=int, default=20)
     parser.add_argument("--warmup-epochs", type=int, default=2, help="Head-only warmup epochs before unfreezing backbone")
@@ -1014,18 +1022,27 @@ def main() -> int:
         drop_path_rate=args.drop_path_rate,
         multiscale=args.multiscale,
         unfreeze_blocks=args.unfreeze_blocks,
+        image_size=args.image_size,
     )
     backbone = backbone.to(device)
     print(f"Backbone={args.backbone} | embedding_dim={embedding_dim} | multiscale={getattr(backbone, 'multiscale', False)} | params={sum(p.numel() for p in backbone.parameters()) / 1e6:.2f}M")
 
     teacher: nn.Module | None = None
     teacher_image_size = args.image_size
+    teacher_dim = 0
+    kd_projector: nn.Module | None = None
     if args.teacher_checkpoint is not None:
         teacher, t_meta = load_backbone_from_checkpoint(args.teacher_checkpoint)
         teacher = teacher.to(device).eval()
         teacher_image_size = int(t_meta.get("image_size", args.image_size))
+        teacher_dim = int(t_meta.get("embed_dim", 512))
         for p in teacher.parameters():
             p.requires_grad = False
+        if args.feature_kd_weight > 0.0 and teacher_dim > 0:
+            kd_projector = nn.Linear(embedding_dim, teacher_dim, bias=False).to(device)
+            if embedding_dim == teacher_dim:
+                nn.init.eye_(kd_projector.weight)
+            print(f"Direct feature-alignment KD projector active: {embedding_dim}->{teacher_dim} (weight={args.feature_kd_weight})")
         print(
             f"Teacher distillation active: {args.teacher_checkpoint} "
             f"(backbone={t_meta.get('backbone', 'mobilenet_v3_large')}, img_size={teacher_image_size}, "
@@ -1088,6 +1105,26 @@ def main() -> int:
                 {"params": arcface.parameters(), "lr": args.head_lr},
             ]
             print(f"Layer-wise LR decay active (llrd={d}): stem={args.backbone_lr*(d**4):.2e} .. stage3={args.backbone_lr:.2e}, neck={neck_lr:.2e}")
+        elif args.llrd < 1.0 and hasattr(backbone.encoder, "blocks") and len(backbone.encoder.blocks) >= 4:
+            d = args.llrd
+            blocks = backbone.encoder.blocks
+            num_blocks = len(blocks)
+            block_param_ids: set[int] = set()
+            param_groups = []
+            for idx, blk in enumerate(blocks):
+                depth_from_top = (num_blocks - 1) - idx
+                blk_params = [p for p in blk.parameters() if p.requires_grad]
+                block_param_ids.update(id(p) for p in blk_params)
+                param_groups.append({"params": blk_params, "lr": args.backbone_lr * (d ** depth_from_top)})
+            other_enc_params = [p for p in backbone.encoder.parameters() if p.requires_grad and id(p) not in block_param_ids]
+            if other_enc_params:
+                param_groups.append({"params": other_enc_params, "lr": args.backbone_lr * (d ** num_blocks)})
+            param_groups.append({"params": neck_params, "lr": neck_lr})
+            param_groups.append({"params": arcface.parameters(), "lr": args.head_lr})
+            print(
+                f"ViT block-wise LLRD active (llrd={d}, {num_blocks} blocks): "
+                f"patch/blk0={args.backbone_lr*(d**num_blocks):.2e} .. top_blk={args.backbone_lr:.2e}, neck={neck_lr:.2e}"
+            )
         else:
             param_groups = [
                 {"params": backbone.encoder.parameters(), "lr": args.backbone_lr},
@@ -1099,6 +1136,8 @@ def main() -> int:
             {"params": backbone.parameters(), "lr": args.backbone_lr},
             {"params": arcface.parameters(), "lr": args.head_lr},
         ]
+    if kd_projector is not None:
+        param_groups.append({"params": kd_projector.parameters(), "lr": args.head_lr})
     optimizer = torch.optim.AdamW(param_groups, weight_decay=args.weight_decay)
     finetune_epochs = max(1, args.epochs - args.warmup_epochs)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=finetune_epochs, eta_min=1e-6)
@@ -1169,10 +1208,15 @@ def main() -> int:
         use_xbm_now = args.xbm_size > 0 and not backbone_frozen
         # Cosine-decay teacher distillation from 100% -> 25% over finetune epochs so student surpasses teacher.
         kd_scale = 0.0
-        if teacher is not None and not backbone_frozen and args.distill_weight > 0.0:
+        fkd_scale = 0.0
+        if teacher is not None and not backbone_frozen:
             ft_idx = max(0, epoch - args.warmup_epochs - 1)
             progress = min(1.0, ft_idx / max(1, finetune_epochs - 1))
-            kd_scale = args.distill_weight * (0.25 + 0.75 * 0.5 * (1.0 + math.cos(math.pi * progress)))
+            decay_factor = 0.25 + 0.75 * 0.5 * (1.0 + math.cos(math.pi * progress))
+            if args.distill_weight > 0.0:
+                kd_scale = args.distill_weight * decay_factor
+            if args.feature_kd_weight > 0.0 and kd_projector is not None:
+                fkd_scale = args.feature_kd_weight * decay_factor
 
         for imgs, labels in train_loader:
             imgs = imgs.to(device, non_blocking=True)
@@ -1181,7 +1225,7 @@ def main() -> int:
 
             with torch.amp.autocast("cuda", enabled=use_amp):
                 feats = backbone(imgs)
-                if kd_scale > 0.0 and teacher is not None:
+                if (kd_scale > 0.0 or fkd_scale > 0.0) and teacher is not None:
                     with torch.no_grad():
                         t_in = (
                             F.interpolate(imgs, size=(teacher_image_size, teacher_image_size), mode="bilinear", align_corners=False)
@@ -1204,16 +1248,23 @@ def main() -> int:
                 xbm_embs=xbm_pair[0] if xbm_pair else None,
                 xbm_labels=xbm_pair[1] if xbm_pair else None,
             )
-            if t_feats is not None and kd_scale > 0.0:
+            loss_kd = embs.new_tensor(0.0)
+            loss_fkd = embs.new_tensor(0.0)
+            if t_feats is not None:
                 t_embs = F.normalize(t_feats.float(), p=2.0, dim=1)
-                loss_kd = relational_distillation_loss(embs, t_embs, temperature=args.distill_temp)
-            else:
-                loss_kd = embs.new_tensor(0.0)
-            loss = loss_arc + args.triplet_weight * loss_tri + kd_scale * loss_kd
+                if kd_scale > 0.0:
+                    loss_kd = relational_distillation_loss(embs, t_embs, temperature=args.distill_temp)
+                if fkd_scale > 0.0 and kd_projector is not None:
+                    proj_embs = F.normalize(kd_projector(embs), p=2.0, dim=1)
+                    loss_fkd = (1.0 - (proj_embs * t_embs).sum(dim=1)).mean()
+            loss = loss_arc + args.triplet_weight * loss_tri + kd_scale * loss_kd + fkd_scale * loss_fkd
 
             scaler.scale(loss).backward()
             scaler.unscale_(optimizer)
-            torch.nn.utils.clip_grad_norm_(list(backbone.parameters()) + list(arcface.parameters()), 5.0)
+            clip_params = list(backbone.parameters()) + list(arcface.parameters())
+            if kd_projector is not None:
+                clip_params += list(kd_projector.parameters())
+            torch.nn.utils.clip_grad_norm_(clip_params, 5.0)
             scaler.step(optimizer)
             scaler.update()
             if model_ema is not None and not backbone_frozen:

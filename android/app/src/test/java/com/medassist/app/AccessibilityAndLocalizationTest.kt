@@ -45,10 +45,18 @@ class AccessibilityAndLocalizationTest {
 
         for (s in listOf(en, zh, ms, ta)) {
             assertTrue(s.tabToday.isNotBlank())
+            assertTrue(s.scanShort.isNotBlank())
+            assertTrue(s.medicationAlarmHeader.isNotBlank())
+            assertTrue(s.alreadyTookIt.isNotBlank())
+            assertTrue(s.verifySet.isNotBlank())
+            assertTrue(s.chooseVoiceAndDisplay.isNotBlank())
             assertTrue(s.settingsTitle.isNotBlank())
             assertTrue(s.displayAndAccessibility.isNotBlank())
             assertTrue(s.snooze10Min.isNotBlank())
         }
+        assertNotEquals(en.scanShort, zh.scanShort)
+        assertNotEquals(en.scanShort, ms.scanShort)
+        assertNotEquals(en.scanShort, ta.scanShort)
         assertNotEquals(en.settingsTitle, zh.settingsTitle)
         assertNotEquals(en.settingsTitle, ms.settingsTitle)
         assertNotEquals(en.settingsTitle, ta.settingsTitle)

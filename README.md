@@ -6,18 +6,18 @@ Built for the YAI "AI for Good" hackathon (University). Submission deadline: **S
 
 ## Download & Install (Android 8.0+)
 
-Prebuilt installable release packages are published on **[GitHub Releases (`v0.1.0`)](https://github.com/yion-dev/kura-med-companion/releases/latest)** — no build tools required:
+Prebuilt installable release packages are published on **[GitHub Releases (`v0.2.0`)](https://github.com/yion-dev/kura-med-companion/releases/latest)** — no build tools required:
 
-| Package | Best For | Size | Direct Download |
-| :--- | :--- | :---: | :--- |
-| **`kura-v0.1.0-arm64-v8a.apk`** *(recommended)* | Most Android phones (64-bit ARM, Android 8.0+) | `77 MB` | [Download `arm64-v8a` APK](https://github.com/yion-dev/kura-med-companion/releases/download/v0.1.0/kura-v0.1.0-arm64-v8a.apk) |
-| **`kura-v0.1.0-armeabi-v7a.apk`** | Older 32-bit ARM Android phones | `61 MB` | [Download `armeabi-v7a` APK](https://github.com/yion-dev/kura-med-companion/releases/download/v0.1.0/kura-v0.1.0-armeabi-v7a.apk) |
-| **`kura-v0.1.0.aab`** | Android App Bundle (Play Store / `bundletool`) | `165 MB` | [Download `.aab` Bundle](https://github.com/yion-dev/kura-med-companion/releases/download/v0.1.0/kura-v0.1.0.aab) |
-| **`kura-v0.1.0-onnx-models.zip`** | All 3 deployed ONNX models + 7,448-drug SEA catalog | `17.4 MB` | [Download ONNX Models Zip](https://github.com/yion-dev/kura-med-companion/releases/download/v0.1.0/kura-v0.1.0-onnx-models.zip) |
-| **`kura-v0.1.0-pytorch-checkpoints.zip`** | Best `.pt` training checkpoints + benchmark histories | `31.8 MB` | [Download PyTorch Checkpoints Zip](https://github.com/yion-dev/kura-med-companion/releases/download/v0.1.0/kura-v0.1.0-pytorch-checkpoints.zip) |
+| Package | Best For | Direct Download |
+| :--- | :--- | :--- |
+| **`kura-v0.2.0-arm64-v8a.apk`** *(recommended)* | Most Android phones (64-bit ARM, Android 8.0+) | [Download `arm64-v8a` APK](https://github.com/yion-dev/kura-med-companion/releases/download/v0.2.0/kura-v0.2.0-arm64-v8a.apk) |
+| **`kura-v0.2.0-armeabi-v7a.apk`** | Older 32-bit ARM Android phones | [Download `armeabi-v7a` APK](https://github.com/yion-dev/kura-med-companion/releases/download/v0.2.0/kura-v0.2.0-armeabi-v7a.apk) |
+| **`kura-v0.2.0.aab`** | Android App Bundle (Play Store / `bundletool`) | [Download `.aab` Bundle](https://github.com/yion-dev/kura-med-companion/releases/download/v0.2.0/kura-v0.2.0.aab) |
+| **`kura-v0.2.0-onnx-models.zip`** | All 3 deployed ONNX models (`v6_dinob_kd` CNN + `EVA-02-Tiny 336px` ViT + `pill_segmenter_160`) + SEA drug catalog | [Download ONNX Models Zip](https://github.com/yion-dev/kura-med-companion/releases/download/v0.2.0/kura-v0.2.0-onnx-models.zip) |
+| **`kura-v0.2.0-pytorch-checkpoints.zip`** | Best `.pt` training checkpoints + benchmark histories | [Download PyTorch Checkpoints Zip](https://github.com/yion-dev/kura-med-companion/releases/download/v0.2.0/kura-v0.2.0-pytorch-checkpoints.zip) |
 
 **How to install on an Android phone:**
-1. Download **`kura-v0.1.0-arm64-v8a.apk`** from the link above on your Android device (or transfer via USB / `adb install`).
+1. Download **`kura-v0.2.0-arm64-v8a.apk`** from the link above on your Android device (or transfer via USB / `adb install`).
 2. Tap the downloaded `.apk` file. If prompted, allow **Install unknown apps** for your browser or Files app.
 3. Open **Kura**, grant **Camera** and **Notifications / Alarms** permissions, and start scanning — the app works **100% offline** (it declares no `INTERNET` permission).
 
@@ -55,31 +55,33 @@ make test
 
 Everything runs **100% on-device** with **zero `INTERNET` permission** and **`android:allowBackup="false"`** in `AndroidManifest.xml` — medicines, embeddings, photos, and Medical ID stay strictly inside private app storage (`filesDir/medicines.json` + private photo folders). Kura uses **zero generative LLMs**, giving a **`0%` generative hallucination rate** on drug facts, schedules, and safety warnings.
 
-1. **Read Labels, Blister Packs & Prescriptions (Offline OCR + Barcode + 7,448-Drug SEA Catalog):**
-   - Live zero-copy YUV CameraX capture → **ML Kit Barcode Scanning** (`EAN-13/8`, `UPC-A/E`, `DataMatrix`, `Code-128`) + **ML Kit Text Recognition** (Latin by default + opt-in Chinese OCR) + pure-Kotlin `4×4` CLAHE foil glare enhancer (`PackScannerHelper.kt`).
+1. **Read Labels, Blister Packs & Prescriptions (Offline OCR + Barcode + GS1 Expiry + 7,448-Drug SEA Catalog):**
+   - Live zero-copy YUV CameraX capture → **ML Kit Barcode Scanning** (`EAN-13/8`, `UPC-A/E`, **GS1 DataMatrix** with deterministic `(01)` GTIN-14 ↔ EAN-13 matching, `(17)` **Expiry Date / EXPIRED warnings**, and `(10)` Lot/Batch, `Code-128`) + **ML Kit Text Recognition** (Latin by default + opt-in Chinese OCR) + pure-Kotlin `4×4` CLAHE foil glare enhancer (`PackScannerHelper.kt`).
    - Deterministic pharmacy rule parser (`LabelParser.kt`) supporting **English, Chinese, Malay, and Thai** dosing/frequency/meal/PRN wording (e.g. `OD`/`BD`/`TDS`/`PRN`, `每日三次`/`饭后`, `sehari`/`selepas makan`/`apabila perlu`, `วันละ 3 ครั้ง`/`หลังอาหาร`/`เมื่อมีอาการ`) + multi-drug prescription sheets.
    - Compiled **7,448-entry Southeast Asian offline drug catalog** (`sea_drug_catalog.tsv`, `623 KB` from Singapore HSA, Malaysia NPRA, Thailand NLEM 2567 & MoPH OTC) with **2,251 WHO ATC allergy-class tags**, **147 G6PD-deficiency flags**, 1-edit OCR typo repair, combo-drug splitting, duplicate active-ingredient alerts, and **unsaved pack identification** right from the center `SCAN` button.
 2. **Remind, Speak Aloud & Accessibility (On-Device):**
    - Exact Doze-safe `AlarmManager` routine reminders with CPU/screen `WakeLock`, full-screen lock-screen alarm UI (`AlarmRingingActivity.kt` + `MedicationAlarmService.kt`, looping `USAGE_ALARM` audio, vibration, TTS ducking, 10-min snooze, boot/timezone/package-replace rescheduling, and 10-second lock-screen test tool in Settings).
    - On-device Android `TextToSpeech` + optional 4-language UI (**English, 中文, Bahasa Melayu, தமிழ்**), Large/Extra-Large text scaling, **High-Contrast Dark**, and **Warm Paper Editorial Daylight Light** with organic ambient gradients (default remains Obsidian Dark + Standard text + English).
    - Full-screen **Emergency Medical ID Card** (88 inclusive allergies, 90 medical conditions, 1-tap caregiver dial, read aloud, Android Emergency Info clipboard shortcut & offline share).
-3. **Check the Pill (3-Model On-Device Neural Vision Stack, `19.74 MB` ONNX total, `CURRENT_FEATURE_VERSION = 11`):**
+3. **Check the Pill (3-Model On-Device CNN + ViT Neural Vision Stack, `21.77 MB` ONNX total, `CURRENT_FEATURE_VERSION = 12`):**
    - **Stage 1 — Tiny Neural Pill Segmenter (`pill_segmenter_160.onnx`, `3.36 MB`, `2.3 ms` CPU):** Truncated MobileNetV3-Large FPN (`160×160`) trained on 14,036 pills composited onto bare palms (across skin tones), white-on-white counters, patterned cloth, and real CURE backgrounds (**`0.9792` IoU / `100.0%` pass@0.70** vs `0.4059` IoU heuristic Lab+Sobel, with seamless fallback).
-   - **Stage 2 — DINOv2-Distilled Dual-Model Shutter Ensemble (`16.38 MB` FP16-weights):**
-     - **Live CameraX hover (`4.2 ms`):** Runs only fast DINOv2-distilled `288×288` **MobileNetV3-Large (`pill_288_v5_dinokd`, `6.09 MB`, `960-d`, `ResidualGeM2d`)** against the primary `960-d` slice of enrolled embeddings (`94.3%` real CURE Top-1).
-     - **Final shutter & enrollment (`~104 ms` total):** Reuses the exact normalized `[4, 3, 288, 288]` buffer across **`pill_288_v5_dinokd` (`65%`) + `ConvNeXt-Femto v6` Multi-Scale FP16-weights (`10.29 MB`, `512-d`, `35%`)**, fused into one L2-normalized `1,472-d` vector, combined with shadow-resistant `4×6×6` CIE Lab color (`20%`), PCA shape (`10%`), and PCA-aligned `0/180/90/270°` CLAHE+unsharp imprint OCR (`+0.10` match / `-0.16` conflict).
-   - **Safety-First Open-Set Gating:** Classifies as **Match**, **Wrong Medicine**, **Not Sure**, or **No Match** using strict multi-pill margin and single-pill gates (`0.54` combined, `0.42` neural floor, `0.05` margin; `0.62` combined / `0.50` neural / `0.65` color for single-pill cabinets).
+   - **Stage 2 — DINOv2-Base (`308px`, `90.47%` R@1 teacher)-Distilled CNN + ViT Shutter Ensemble (`18.41 MB` FP16-weights):**
+     - **Live CameraX hover (`3.8 ms`):** Runs only fast DINOv2-Base-distilled `288×288` **MobileNetV3-Large (`pill_288_v6_dinob_kd`, `6.06 MB`, `960-d`, `ResidualGeM2d`)** against the primary `960-d` slice of enrolled embeddings (`85.09%` clean R@1 / `+0.0179` gap / `0.00%` wrong-pill rate across 600 raw CURE queries).
+     - **Final shutter & enrollment (`~284 ms` CPU bs4):** Runs 4-rotation TTA across **`pill_288_v6_dinob_kd` (`288px` CNN, `65%`) + DINOv2-Base-distilled `EVA-02-Tiny` ViT (`336px`, `12.35 MB`, `512-d`, `35%`, trained with Direct Feature Alignment + Relational KD)**, fused into one L2-normalized `1,472-d` vector, combined with **Gray-World illuminant-balanced** `4×6×6` CIE Lab color (`14%`), PCA shape (`8%`), `75/25` enrolled prototype centroid blending, and PCA-aligned `5×5` relief + OCR-confusion-aware `0/180/90/270°` imprint OCR (`+0.10` match / `-0.16` conflict, with strict dose-number protection).
+   - **Safety-First Open-Set Gating:** Classifies as **Match**, **Wrong Medicine**, **Not Sure**, or **No Match** using strict multi-pill margin and single-pill gates (`0.52` combined, `0.45` neural floor, `0.045` margin; `0.62` combined / `0.50` neural / `0.65` color for single-pill cabinets) — achieving **`95.83%` Top-1 / `73.50%` Auto-Match / `0.00%` wrong-pill rate (0/600) / `4.33%` unknown-impostor FA** on real uncropped CURE cabinets.
 
 ## Verified Benchmark Highlights (Unseen Pill Classes)
 
-| Pipeline | Clean Unseen R@1 / AUC | Wild CURE R@1 / AUC | Real Uncropped CURE (600q) Top-1 / Auto-Match | Wrong-Pill Rate | Unknown Impostor FA (300q) |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| ImageNet MobileNetV3 Baseline | `52.36%` / `0.8412` | `53.45%` / `0.6949` | — | — | — |
-| `pill_288_v4` + Heuristic Lab+Sobel | `83.49%` / `0.9726` | `84.05%` / `0.9070` | `81.4%` / `52.2%` *(500q)* | `2.80%` | — |
-| `pill_288_v5_dinokd` solo + Neural Seg *(live hover)* | `84.34%` / `0.9729` | `85.34%` / `0.9166` | `94.3%` / `68.3%` | `0.83%` | `4.00%` |
-| **`v5_dinokd + ConvNeXt v6` Ensemble + Neural Seg (Deployed)** | **`84.91%` / `0.9744`** | **`85.78%` / `0.9250`** | **`95.3%` / `72.7%`** | **`0.83%`** | **`2.67%` (-33%)** |
+| Pipeline | Clean Unseen R@1 / AUC | Messy Palm/Table R@1 / AUC | Wild CURE R@1 / AUC | Zero-Overlap Gap (`p10−p95`) |
+| :--- | :---: | :---: | :---: | :---: |
+| ImageNet MobileNetV3 Baseline | `52.36%` / `0.8412` | — | `53.45%` / `0.6949` | — |
+| `pill_288_v4` + Heuristic Lab+Sobel | `83.49%` / `0.9726` | `82.74%` / `0.9707` | `84.05%` / `0.9070` | `-0.0118` |
+| `65% v5_dinokd + 35% ConvNeXt v6` *(v0.1.0)* | `84.91%` / `0.9744` | `84.34%` / `0.9727` | `85.78%` / `0.9250` | `-0.0034` / `-0.0103` |
+| `pill_288_v6_dinob_kd` solo *(live hover, `3.8 ms`)* | `85.09%` / `0.9777` | `84.34%` / `0.9748` | `85.34%` / `0.9232` | **`+0.0179`** / **`+0.0064`** |
+| `55% v6_dinob_kd + 45% ConvNeXt v7` *(CNN+CNN ablation)* | `85.94%` / `0.9807` | `85.57%` / `0.9792` | `85.78%` / `0.9287` | `+0.0254` / `+0.0219` |
+| **`65% v6_dinob_kd + 35% EVA-02-Tiny 336px` (Deployed v0.2.0 CNN+ViT)** | **`86.04%` / `0.9783`** | **`85.38%` / `0.9759`** | **`88.36%` / `0.9390`** *(messy `86.21%`)* | **`+0.0194`** / **`+0.0138`** |
 
-Full benchmark tables and unit test coverage (`21` Python ML tests + `55` Android JVM tests) are documented in [`docs/test-results.md`](docs/test-results.md).
+Full benchmark tables (including paired 600-query real uncropped CURE cabinet tests where `v6 + EVA-02-Tiny` hit **`95.83%` Top-1, `73.50%` Auto-Match (`+7.00%` over `v6+cx7`), `0.00%` wrong-pill rate, and `4.33%` unknown-impostor FA**) and unit test coverage (`21` Python ML tests + `57` Android JVM tests) are documented in [`docs/test-results.md`](docs/test-results.md).
 
 ## Current Limitations & Next Validation Steps
 

@@ -221,4 +221,44 @@ class BlisterPackAndBarcodeTest {
         assertTrue("Expected Every 4 to 6 hours, got ${thaiPrn.schedule}", thaiPrn.schedule.contains("Every 4 to 6 hours"))
         assertTrue("Expected As needed, got ${thaiPrn.schedule}", thaiPrn.schedule.contains("As needed"))
     }
+
+    @Test
+    fun parsesGs1DataMatrixExpiryLotAndMatchesEnrolledEan13AcrossRefills() {
+        val today = java.time.LocalDate.of(2026, 12, 26)
+        // Raw FNC1 GS1 DataMatrix with GTIN-14 (0-prefixed EAN-13), AI 17 (DD=00 end-of-month), AI 10 Lot, AI 21 Serial
+        val rawValid = "\u001D01088569890001021727040010LOT42A\u001D21SN9988"
+        val parsed = PackScannerHelper.parseGs1PharmaBarcode(rawValid, today = today)
+        assertNotNull(parsed)
+        assertEquals("08856989000102", parsed!!.gtin)
+        assertEquals("8856989000102", parsed.canonicalProductCode)
+        assertEquals("2027-04-30", parsed.expiryIso)
+        assertEquals("04/2027", parsed.expiryDisplay)
+        assertEquals("LOT42A", parsed.lot)
+        assertTrue(!parsed.isExpired)
+        assertEquals("8856989000102", PackScannerHelper.normalizeProductBarcode(rawValid))
+
+        // Parenthesized human-readable GS1 format with an EXPIRED date
+        val rawExpired = "(01)08856989000102(17)250315(10)OLD99"
+        val parsedExp = PackScannerHelper.parseGs1PharmaBarcode(rawExpired, today = today)
+        assertNotNull(parsedExp)
+        assertEquals("2025-03-15", parsedExp!!.expiryIso)
+        assertEquals("15/03/2025", parsedExp.expiryDisplay)
+        assertEquals("OLD99", parsedExp.lot)
+        assertTrue(parsedExp.isExpired)
+
+        // Enrolled via linear EAN-13, scanned via GS1 DataMatrix -> matches AND speaks expired warning!
+        val paracap = med("1", "Paracetamol", dose = "500 mg", brand = "Paracap", barcode = "8856989000102")
+        val expiredMatch = LabelParser.matchPackBarcode(
+            rawBarcode = rawExpired,
+            medicines = listOf(paracap),
+            today = today,
+        )
+        assertNotNull(expiredMatch)
+        assertEquals(MatchStatus.MATCH, expiredMatch!!.status)
+        assertTrue(
+            "Expected expired warning in spokenSummary, got: ${expiredMatch.spokenSummary}",
+            expiredMatch.spokenSummary.contains("expired on 15/03/2025", ignoreCase = true),
+        )
+        assertTrue(expiredMatch.detectedText.contains("EXPIRED 15/03/2025"))
+    }
 }

@@ -40,8 +40,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -215,8 +223,15 @@ private fun AlarmRingingScreen(
     onDismiss: () -> Unit,
 ) {
     val tokens = MedAssistThemeTokens.colors
-    val currentTimeText = remember {
-        SimpleDateFormat("h:mm a", Locale.US).format(Date())
+    val strings = MedAssistStrings.current
+    var currentTimeText by remember {
+        mutableStateOf(SimpleDateFormat("h:mm a", Locale.US).format(Date()))
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(10_000L)
+            currentTimeText = SimpleDateFormat("h:mm a", Locale.US).format(Date())
+        }
     }
     val pulseTransition = rememberInfiniteTransition(label = "alarm-pulse")
     val pulseScale by pulseTransition.animateFloat(
@@ -229,7 +244,7 @@ private fun AlarmRingingScreen(
         label = "alarm-ring-scale",
     )
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    Box(modifier = Modifier.fillMaxSize().background(tokens.canvas)) {
         AmbientAuraBackground(mood = AuraMood.UNCERTAIN)
 
         Column(
@@ -274,9 +289,13 @@ private fun AlarmRingingScreen(
             Spacer(Modifier.height(14.dp))
 
             Text(
-                text = "MEDICATION ALARM",
+                text = strings.medicationAlarmHeader,
                 style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.8.sp),
                 color = tokens.accentAmber,
+                modifier = Modifier.semantics {
+                    heading()
+                    liveRegion = LiveRegionMode.Assertive
+                },
             )
             Spacer(Modifier.height(4.dp))
             Text(
@@ -405,7 +424,6 @@ private fun AlarmRingingScreen(
             }
 
             // Giant accessible action buttons
-            val strings = MedAssistStrings.current
             val primaryCta = when {
                 dueMedicines.size > 1 -> "Scan 1 of ${dueMedicines.size} · ${dueMedicines.first().name}"
                 dueMedicines.size == 1 -> "${strings.scanAndVerifyMedicine} · ${dueMedicines.first().name}"
@@ -419,7 +437,7 @@ private fun AlarmRingingScreen(
             Spacer(Modifier.height(10.dp))
             if (dueMedicines.isNotEmpty()) {
                 HairlinePillButton(
-                    text = if (dueMedicines.size == 1) "I already took it" else "I already took all ${dueMedicines.size}",
+                    text = if (dueMedicines.size == 1) strings.alreadyTookIt else "${strings.alreadyTookIt} (${dueMedicines.size})",
                     icon = AppIcons.Check,
                     onClick = onAlreadyTook,
                     modifier = Modifier.fillMaxWidth(),

@@ -347,4 +347,21 @@ class PillMatcherDecisionTest {
         assertEquals(rNorm(10), buf.get(b3 + 2), 1e-5f)
         assertEquals(rNorm(30), buf.get(b3 + 3), 1e-5f)
     }
+
+    @Test
+    fun imprintMatchingHandlesDebossedOcrConfusionsWithoutConfusingDoseNumbers() {
+        // Common debossed OCR glyph slips should match cleanly
+        assertTrue(PillMatcher.imprintsMatch("M5OO", "M500"))
+        assertTrue(PillMatcher.imprintsMatch("MS00", "M500"))
+        assertTrue(PillMatcher.imprintsMatch("W500", "M500"))
+        assertTrue(PillMatcher.imprintsMatch("AP0", "APO"))
+        assertTrue(PillMatcher.imprintsMatch("PF1ZER", "PFIZER"))
+        assertTrue(PillMatcher.imprintsMatch("PFIZFR", "PFIZER"))
+
+        // Distinct medication strengths/numbers MUST NEVER match!
+        assertTrue(!PillMatcher.imprintsMatch("MET500", "MET850"))
+        assertTrue(!PillMatcher.imprintsMatch("M500", "M800"))
+        assertTrue(!PillMatcher.imprintsMatch("500", "600"))
+        assertTrue(!PillMatcher.imprintsMatch("10", "20"))
+    }
 }

@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -213,6 +214,7 @@ fun TodayTabScreen(
                         letterSpacing = (-0.5).sp,
                     ),
                     color = tokens.textPrimary,
+                    modifier = Modifier.semantics { heading() },
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -225,18 +227,6 @@ fun TodayTabScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = tokens.textSecondary,
                 )
-
-                if (medicines.isNotEmpty() || stats.lastDose != null) {
-                    Spacer(Modifier.height(14.dp))
-                    HomeActivityLogCard(
-                        stats = stats,
-                        onOpenHistory = {
-                            historyInitialDateKey = null
-                            historyInitialDateLabel = null
-                            showHistoryDialog = true
-                        },
-                    )
-                }
 
                 // Surface missed / overdue earlier doses prominently so seniors never overlook them!
                 if (effectiveSelectedTab == "Up Next" && overdueReminders.isNotEmpty()) {
@@ -503,23 +493,23 @@ fun TodayTabScreen(
                                         Surface(
                                             onClick = { onVerifySlot(verifyAnchor) },
                                             shape = RoundedCornerShape(50),
-                                            color = Color.White.copy(alpha = 0.08f),
-                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
-                                            modifier = Modifier.heightIn(min = 38.dp),
+                                            color = tokens.subtleFill,
+                                            border = BorderStroke(1.dp, tokens.hairlineStrong),
+                                            modifier = Modifier.heightIn(min = 42.dp),
                                         ) {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                                             ) {
-                                                AppIcon(AppIcons.Camera, null, size = 14.dp, tint = Color.White)
+                                                AppIcon(AppIcons.Camera, null, size = 14.dp, tint = tokens.textPrimary)
                                                 Text(
-                                                    text = "Verify set",
+                                                    text = strings.verifySet,
                                                     style = MaterialTheme.typography.bodyMedium.copy(
                                                         fontSize = 13.sp,
-                                                        fontWeight = FontWeight.Normal,
+                                                        fontWeight = FontWeight.Medium,
                                                     ),
-                                                    color = Color.White,
+                                                    color = tokens.textPrimary,
                                                 )
                                             }
                                         }
@@ -550,6 +540,18 @@ fun TodayTabScreen(
                         onSelectTab = onSelectSlotFilter,
                         dotTabs = slotsWithPills,
                     )
+
+                    if (medicines.isNotEmpty() || stats.lastDose != null) {
+                        Spacer(Modifier.height(18.dp))
+                        HomeActivityLogCard(
+                            stats = stats,
+                            onOpenHistory = {
+                                historyInitialDateKey = null
+                                historyInitialDateLabel = null
+                                showHistoryDialog = true
+                            },
+                        )
+                    }
                 }
             }
         }
