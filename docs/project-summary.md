@@ -58,7 +58,7 @@ There's no shortage of apps. Seniors just don't use them, and none of them check
 - **Neural Pill Segmenter:** **`0.9792` Mean IoU** / **`100.0%`** pass@0.70 across 400 unseen pills on palms, white counters, and patterned surfaces (up from `0.4059` heuristic).
 - **Dual-Model CNN + ViT Shutter Ensemble (`65% v6_dinob_kd + 35% EVA-02-Tiny 336px`):** **`86.04%` R@1 / `0.9783` AUC / `+0.0194` zero-overlap gap** on 165 strictly unseen pill classes (**`88.36%` / `0.9390` wild CURE**, **`86.21%` / `0.9328` messy palm/table CURE**).
 - **Real Uncropped Smartphone 10-Pill Cabinet (600 in-cabinet + 300 unknown impostors, exact Android `v12` scorer):** **`95.83%` Top-1**, **`73.50%` Auto-Match** (`+7.00%` over `v6 + ConvNeXt v7`), **`0.00%` wrong-pill auto-match rate (0/600)**, and **`4.33%`** unknown-impostor false accept rate.
-- **Automated Tests:** `21/21` Python ML unit tests + `57/57` Android JVM unit tests passing.
+- **Automated Tests:** `21/21` Python ML unit tests + `59/59` Android JVM unit tests passing.
 - **Next Validation:** Manual 20+ real local Singapore/SEA labels & pills and 8+ human usability sessions logged in [`docs/test-results.md`](test-results.md).
 
 ---

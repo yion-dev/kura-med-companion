@@ -56,6 +56,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -135,6 +136,19 @@ private data class LiveOverlayUiState(
     val matchedMedicine: Medicine? = null,
 )
 
+@Immutable
+data class EnrollmentCoachState(
+    val savedCount: Int,
+    val maxCount: Int,
+    val recommendedCount: Int,
+    val stepBadge: String,
+    val stepInstruction: String,
+    val isFlipStep: Boolean,
+    val processing: Boolean,
+    val feedbackText: String? = null,
+    val feedbackIsError: Boolean = false,
+)
+
 /**
  * Full-screen embedded CameraX viewfinder for Kura.
  *
@@ -156,6 +170,8 @@ fun LiveCameraScreen(
     language: AppLanguage = AppLanguage.ENGLISH,
     chineseOcrEnabled: Boolean = false,
     canCheckByPill: Boolean = true,
+    enrollmentCoach: EnrollmentCoachState? = null,
+    onFinishEnrollment: (() -> Unit)? = null,
     onSwitchCheckMode: ((LiveCameraMode) -> Unit)? = null,
     createOutputFile: () -> File,
     onSpeakCue: (String) -> Unit,
@@ -166,6 +182,7 @@ fun LiveCameraScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val haptics = LocalHapticFeedback.current
     val tokens = MedAssistThemeTokens.colors
+    val strings = MedAssistStrings.current
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
     val currentMedicines by rememberUpdatedState(medicines)
@@ -974,16 +991,35 @@ fun LiveCameraScreen(
         )
     }
 
+    // Re-trigger center AF/AE after each saved guided-enrollment angle so refocusing after flipping is instant.
+    LaunchedEffect(enrollmentCoach?.savedCount) {
+        val count = enrollmentCoach?.savedCount ?: return@LaunchedEffect
+        val cam = boundCamera ?: return@LaunchedEffect
+        if (count > 0 && previewView.width > 0 && previewView.height > 0) {
+            val pt = previewView.meteringPointFactory.createPoint(
+                previewView.width * 0.5f,
+                previewView.height * 0.46f,
+            )
+            val action = FocusMeteringAction.Builder(
+                pt,
+                FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE,
+            ).setAutoCancelDuration(3L, TimeUnit.SECONDS).build()
+            cam.cameraControl.startFocusAndMetering(action)
+        }
+    }
+
     // Steady hands-free auto-capture when locked green in Check modes (zero thumb-shake blur).
-    LaunchedEffect(uiState.reticle, uiState.matchedMedicine?.id, autoCaptureEnabled, capturing) {
+    LaunchedEffect(uiState.reticle, uiState.matchedMedicine?.id, autoCaptureEnabled, capturing, enrollmentCoach?.processing) {
+        val coachBusy = enrollmentCoach?.processing == true
         if (autoCaptureEnabled &&
             !capturing &&
+            !coachBusy &&
             imageCapture != null &&
             uiState.reticle == ReticleState.LOCKED_GREEN &&
             (!isCheckMode || uiState.matchedMedicine != null)
         ) {
             delay(750L)
-            if (autoCaptureEnabled && !capturing && uiState.reticle == ReticleState.LOCKED_GREEN) {
+            if (autoCaptureEnabled && !capturing && enrollmentCoach?.processing != true && uiState.reticle == ReticleState.LOCKED_GREEN) {
                 captureHighResPhoto()
             }
         }
@@ -1157,6 +1193,13 @@ fun LiveCameraScreen(
                 }
             }
 
+            if (enrollmentCoach != null && mode == LiveCameraMode.PILL_CAPTURE) {
+                GuidedEnrollmentCameraHud(
+                    coach = enrollmentCoach,
+                    strings = strings,
+                )
+            }
+
             if (expectedMedicines.isNotEmpty() &&
                 (mode == LiveCameraMode.CHECK_PILL || mode == LiveCameraMode.CHECK_BOTTLE)
             ) {
@@ -1267,6 +1310,7 @@ fun LiveCameraScreen(
                     Spacer(Modifier.size(width = 64.dp, height = 44.dp))
                 }
 
+                val shutterBusy = capturing || enrollmentCoach?.processing == true
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -1277,19 +1321,19 @@ fun LiveCameraScreen(
                         .clip(CircleShape)
                         .background(
                             when {
-                                capturing -> Color.White.copy(alpha = 0.4f)
+                                shutterBusy -> Color.White.copy(alpha = 0.4f)
                                 uiState.reticle == ReticleState.LOCKED_GREEN -> Color(0xFF7ED98A)
                                 else -> Color(0xFFF4F3EF)
                             },
                         )
                         .clickable(
-                            enabled = !capturing && imageCapture != null,
+                            enabled = !shutterBusy && imageCapture != null,
                             role = Role.Button,
                             onClick = { captureHighResPhoto() },
                         )
                         .semantics { contentDescription = "Capture photo" },
                 ) {
-                    if (capturing) {
+                    if (shutterBusy) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(24.dp),
                             strokeWidth = 2.dp,
@@ -1305,11 +1349,156 @@ fun LiveCameraScreen(
                     }
                 }
 
-                CameraControlPill(
-                    label = if (autoCaptureEnabled) "Auto" else "Manual",
-                    active = autoCaptureEnabled,
-                    contentDescription = if (autoCaptureEnabled) "Disable auto capture" else "Enable auto capture",
-                    onClick = { autoCaptureEnabled = !autoCaptureEnabled },
+                if (enrollmentCoach != null &&
+                    onFinishEnrollment != null &&
+                    enrollmentCoach.savedCount >= enrollmentCoach.recommendedCount
+                ) {
+                    CameraControlPill(
+                        label = "${strings.done} (${enrollmentCoach.savedCount}/${enrollmentCoach.maxCount})",
+                        active = true,
+                        contentDescription = "Finish enrollment with ${enrollmentCoach.savedCount} saved angles",
+                        onClick = onFinishEnrollment,
+                    )
+                } else {
+                    CameraControlPill(
+                        label = if (autoCaptureEnabled) "Auto" else "Manual",
+                        active = autoCaptureEnabled,
+                        contentDescription = if (autoCaptureEnabled) "Disable auto capture" else "Enable auto capture",
+                        onClick = { autoCaptureEnabled = !autoCaptureEnabled },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GuidedEnrollmentCameraHud(
+    coach: EnrollmentCoachState,
+    strings: UiStrings,
+) {
+    val tokens = MedAssistThemeTokens.colors
+    val stepLabels = listOf(
+        strings.enrollStepFront,
+        strings.enrollStepTilt,
+        strings.enrollStepFlipBack,
+        strings.enrollStepBackTilt,
+        strings.enrollStepLight,
+    ).take(coach.maxCount)
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        // 5-step guided angle strip: completed = sage check, active = amber on flip or bright white, pending = dim.
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color.Black.copy(alpha = 0.64f))
+                .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+        ) {
+            stepLabels.forEachIndexed { idx, label ->
+                val done = idx < coach.savedCount
+                val active = idx == coach.savedCount
+                val isFlip = idx == 2
+                val chipBg = when {
+                    done -> tokens.accentSage.copy(alpha = 0.28f)
+                    active && isFlip -> tokens.accentAmber.copy(alpha = 0.92f)
+                    active -> Color(0xFFF4F3EF)
+                    else -> Color.White.copy(alpha = 0.08f)
+                }
+                val chipText = when {
+                    done -> Color(0xFF9DF0A8)
+                    active -> Color.Black
+                    else -> Color.White.copy(alpha = 0.62f)
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(chipBg)
+                        .padding(horizontal = 4.dp, vertical = 5.dp),
+                ) {
+                    Text(
+                        text = if (done) "✓ $label" else "${idx + 1} $label",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontWeight = if (active || done) FontWeight.SemiBold else FontWeight.Normal,
+                        ),
+                        color = chipText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+
+        // Active angle instruction card or live processing/coaching toast (never kicks user out of camera).
+        val borderColor = when {
+            coach.processing -> Color.White.copy(alpha = 0.45f)
+            coach.feedbackText != null && coach.feedbackIsError -> tokens.accentCrimson.copy(alpha = 0.85f)
+            coach.isFlipStep -> tokens.accentAmber.copy(alpha = 0.90f)
+            else -> tokens.accentSage.copy(alpha = 0.65f)
+        }
+        val bgColor = when {
+            coach.feedbackText != null && coach.feedbackIsError -> Color(0xFF3E1418).copy(alpha = 0.88f)
+            coach.isFlipStep -> Color(0xFF3A2811).copy(alpha = 0.88f)
+            else -> Color.Black.copy(alpha = 0.72f)
+        }
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = bgColor,
+            border = BorderStroke(1.dp, borderColor),
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics { liveRegion = LiveRegionMode.Polite },
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (coach.processing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = Color.White,
+                        )
+                    }
+                    Text(
+                        text = when {
+                            coach.processing -> strings.enrollLearningAngle.uppercase()
+                            coach.isFlipStep -> strings.enrollFlipBanner
+                            else -> coach.stepBadge
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.8.sp,
+                        ),
+                        color = when {
+                            coach.isFlipStep && !coach.processing -> tokens.accentAmber
+                            else -> Color.White
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    text = coach.feedbackText ?: coach.stepInstruction,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                    color = Color.White.copy(alpha = 0.92f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

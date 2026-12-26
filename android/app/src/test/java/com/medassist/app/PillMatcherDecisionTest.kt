@@ -364,4 +364,71 @@ class PillMatcherDecisionTest {
         assertTrue(!PillMatcher.imprintsMatch("500", "600"))
         assertTrue(!PillMatcher.imprintsMatch("10", "20"))
     }
+
+    @Test
+    fun enrollmentConsistencyCoachesOnSameImprintOrDuplicateAngleWithoutBlocking() {
+        val baseVec = listOf(1f, 0f, 0f)
+        val color = listOf(1f, 0f)
+        val radial = listOf(1f, 0f)
+        val goodQuality = ImageQuality(sharpness = 60f, brightness = 120f, glareRatio = 0.02f, warnings = emptyList())
+
+        val front1 = PillPhoto(
+            filePath = "/tmp/p1.jpg",
+            colorHist = color,
+            radialProfile = radial,
+            aspectRatio = 0.90f,
+            neuralEmbedding = baseVec,
+            imprintText = "M500",
+        )
+        val front2 = front1.copy(
+            filePath = "/tmp/p2.jpg",
+            neuralEmbedding = listOf(0.95f, 0.31225f, 0f),
+        )
+        val medWithTwoFronts = med("1", "Metformin").copy(pillPhotos = listOf(front1, front2))
+
+        // Step 3 (flip step) with the same imprint side ("M500") warns gently without blocking!
+        val sameSideShot = ExtractedPillPhoto(
+            pillPhoto = front1.copy(filePath = "/tmp/p3.jpg", neuralEmbedding = listOf(0.98f, 0.199f, 0f)),
+            quality = goodQuality,
+            cropped = true,
+        )
+        val sameSideCheck = PillMatcher.checkEnrollmentConsistency(
+            extracted = sameSideShot,
+            targetMedicine = medWithTwoFronts,
+            allMedicines = listOf(medWithTwoFronts),
+        )
+        assertTrue("Must remain non-blocking for smooth/symmetric pills", sameSideCheck.accepted)
+        assertTrue(
+            "Expected flip coaching warning, got: ${sameSideCheck.warning}",
+            sameSideCheck.warning?.contains("flip", ignoreCase = true) == true,
+        )
+
+        // Blank symmetric pill photographed from nearly identical angle warns to tilt/flip without blocking.
+        val blankMed = med("2", "Ibuprofen").copy(
+            pillPhotos = listOf(front1.copy(filePath = "/tmp/b1.jpg", imprintText = "")),
+        )
+        val duplicateBlank = ExtractedPillPhoto(
+            pillPhoto = front1.copy(filePath = "/tmp/b2.jpg", imprintText = ""),
+            quality = goodQuality,
+            cropped = true,
+        )
+        val dupCheck = PillMatcher.checkEnrollmentConsistency(
+            extracted = duplicateBlank,
+            targetMedicine = blankMed,
+            allMedicines = listOf(blankMed),
+        )
+        assertTrue(dupCheck.accepted)
+        assertTrue(
+            "Expected tilt/flip coaching warning, got: ${dupCheck.warning}",
+            dupCheck.warning?.contains("similar", ignoreCase = true) == true,
+        )
+
+        // Summarize coverage accurately reflects Front, Tilt, Back, and detected imprint.
+        val summary = PillMatcher.summarizeEnrollment(listOf(front1, front2, front1.copy(imprintText = "")))
+        assertEquals(3, summary.photoCount)
+        assertTrue(summary.frontCaptured)
+        assertTrue(summary.angledCaptured)
+        assertTrue(summary.backCaptured)
+        assertEquals("M500", summary.detectedImprint)
+    }
 }

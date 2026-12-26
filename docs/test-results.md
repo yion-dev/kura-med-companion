@@ -48,7 +48,7 @@
 
 ### 1D. Automated Unit Test Suites
 - **Python ML pipeline (`ml/tests/test_pipeline.py`):** `21 / 21` passing (`make ml-test`).
-- **Android JVM unit tests (`testDebugUnitTest`):** `8 / 8` test suites (`57` tests) passing (`LabelParserTest`, `BlisterPackAndBarcodeTest` incl. English/Chinese/Malay/Thai & GS1 DataMatrix expiry/lot parsing, `SeaDrugCatalogTest` covering 7,448 drugs & WHO ATC/G6PD checks, `PillMatcherDecisionTest` incl. debossed OCR-confusion matching with dose-number protection, `OnnxPillSegmenterLogicTest` incl. PCA OCR derotation, `DualModelEnsembleTest`, `DoseHistoryGroupingTest`, `AccessibilityAndLocalizationTest`).
+- **Android JVM unit tests (`testDebugUnitTest`):** `8 / 8` test suites (`59` tests) passing (`LabelParserTest`, `BlisterPackAndBarcodeTest` incl. English/Chinese/Malay/Thai & GS1 DataMatrix expiry/lot parsing, `SeaDrugCatalogTest` covering 7,448 drugs & WHO ATC/G6PD checks, `PillMatcherDecisionTest` incl. debossed OCR-confusion matching with dose-number protection & guided enrollment duplicate-angle coaching, `OnnxPillSegmenterLogicTest` incl. PCA OCR derotation, `DualModelEnsembleTest`, `DoseHistoryGroupingTest`, `AccessibilityAndLocalizationTest` incl. 4-language guided enrollment prompts).
 
 ---
 

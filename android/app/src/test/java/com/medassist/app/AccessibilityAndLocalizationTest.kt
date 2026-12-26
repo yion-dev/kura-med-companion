@@ -61,4 +61,32 @@ class AccessibilityAndLocalizationTest {
         assertNotEquals(en.settingsTitle, ms.settingsTitle)
         assertNotEquals(en.settingsTitle, ta.settingsTitle)
     }
+
+    @Test
+    fun guidedEnrollmentStringsAndVoicePromptsCoverAllFourLanguagesAndSteps() {
+        val en = uiStringsFor(AppLanguage.ENGLISH)
+        val zh = uiStringsFor(AppLanguage.MANDARIN)
+        val ms = uiStringsFor(AppLanguage.MALAY)
+        val ta = uiStringsFor(AppLanguage.TAMIL)
+
+        for (s in listOf(en, zh, ms, ta)) {
+            assertTrue(s.enrollStepFront.isNotBlank())
+            assertTrue(s.enrollStepTilt.isNotBlank())
+            assertTrue(s.enrollStepFlipBack.isNotBlank())
+            assertTrue(s.enrollStepBackTilt.isNotBlank())
+            assertTrue(s.enrollStepLight.isNotBlank())
+            assertTrue(s.enrollFlipBanner.isNotBlank())
+            assertTrue(s.enrollStartGuided.isNotBlank())
+            assertTrue(s.enrollLearningAngle.isNotBlank())
+        }
+        assertNotEquals(en.enrollFlipBanner, zh.enrollFlipBanner)
+        assertNotEquals(en.enrollFlipBanner, ms.enrollFlipBanner)
+        assertNotEquals(en.enrollFlipBanner, ta.enrollFlipBanner)
+
+        for (lang in AppLanguage.entries) {
+            val prompts = (0..4).map { step -> VoicePhrases.enrollmentStepPrompt(lang, step, "Metformin") }
+            assertTrue("All 5 step prompts must be non-blank for $lang", prompts.all { it.isNotBlank() && it.contains("Metformin") })
+            assertEquals("Each guided enrollment step should give a distinct voice cue for $lang", 5, prompts.toSet().size)
+        }
+    }
 }

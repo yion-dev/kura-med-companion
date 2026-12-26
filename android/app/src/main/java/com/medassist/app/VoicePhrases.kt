@@ -117,6 +117,37 @@ object VoicePhrases {
         }
     }
 
+    fun enrollmentStepPrompt(lang: AppLanguage, existingCount: Int, name: String): String = when (lang) {
+        AppLanguage.ENGLISH -> when (existingCount) {
+            0 -> "Place one loose $name pill front side up inside the ring, then tap capture."
+            1 -> "Keep $name front side up and tilt or rotate it slightly for angle 2."
+            2 -> "Now flip $name over to show the back side inside the ring."
+            3 -> "Keep the back side of $name up and tilt slightly for angle 4."
+            else -> "Take one final photo of $name under everyday lighting."
+        }
+        AppLanguage.MANDARIN -> when (existingCount) {
+            0 -> "请将一颗${name}正面朝上放在圆环内，然后点击拍摄。"
+            1 -> "保持${name}正面朝上，微微旋转或倾斜拍摄第2个角度。"
+            2 -> "现在请将${name}翻面，让背面朝上放入圆环内拍摄。"
+            3 -> "保持${name}背面朝上，微微倾斜拍摄第4个角度。"
+            else -> "在日常光线下为${name}拍摄最后一张照片。"
+        }
+        AppLanguage.MALAY -> when (existingCount) {
+            0 -> "Letakkan sebiji pil $name bahagian hadapan ke atas di dalam bulatan, kemudian ketik tangkap."
+            1 -> "Kekalkan bahagian hadapan $name ke atas dan sengetkan sedikit untuk sudut kedua."
+            2 -> "Sekarang terbalikkan pil $name untuk menunjukkan bahagian belakang di dalam bulatan."
+            3 -> "Kekalkan bahagian belakang $name ke atas dan sengetkan sedikit untuk sudut keempat."
+            else -> "Ambil satu foto terakhir untuk $name dalam cahaya biasa."
+        }
+        AppLanguage.TAMIL -> when (existingCount) {
+            0 -> "$name மாத்திரையை முன்பக்கம் மேலாக வளையத்தில் வைத்து புகைப்படம் எடுக்கவும்."
+            1 -> "$name முன்பக்கத்தை சிறிது சாய்த்து இரண்டாவது கோணத்தை எடுக்கவும்."
+            2 -> "இப்போது $name மாத்திரையை திருப்பி பின்பக்கத்தை வளையத்தில் காட்டவும்."
+            3 -> "$name பின்பக்கத்தை சிறிது சாய்த்து நான்காவது கோணத்தை எடுக்கவும்."
+            else -> "சாதாரண வெளிச்சத்தில் $name மாத்திரையின் கடைசி புகைப்படத்தை எடுக்கவும்."
+        }
+    }
+
     fun enrollmentPhotoSaved(lang: AppLanguage, count: Int, max: Int, name: String): String = when (lang) {
         AppLanguage.ENGLISH -> when (count) {
             1 -> "Saved photo 1 of $max for $name. Next, rotate the front side slightly for photo 2."

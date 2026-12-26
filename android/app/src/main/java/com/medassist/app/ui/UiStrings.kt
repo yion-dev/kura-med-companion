@@ -99,6 +99,16 @@ data class UiStrings(
     val chooseVoiceAndDisplay: String,
     val slowerClearerSpeech: String,
     val slowerSpeechHint: String,
+
+    // Guided pill enrollment
+    val enrollStepFront: String,
+    val enrollStepTilt: String,
+    val enrollStepFlipBack: String,
+    val enrollStepBackTilt: String,
+    val enrollStepLight: String,
+    val enrollFlipBanner: String,
+    val enrollStartGuided: String,
+    val enrollLearningAngle: String,
 )
 
 private val EnglishStrings = UiStrings(
@@ -177,6 +187,14 @@ private val EnglishStrings = UiStrings(
     chooseVoiceAndDisplay = "Voice & readability",
     slowerClearerSpeech = "Slower, clearer speech",
     slowerSpeechHint = "Easier to follow for seniors",
+    enrollStepFront = "Front",
+    enrollStepTilt = "Tilt",
+    enrollStepFlipBack = "Flip",
+    enrollStepBackTilt = "Back Tilt",
+    enrollStepLight = "Light",
+    enrollFlipBanner = "FLIP PILL OVER · Show the back side",
+    enrollStartGuided = "Start guided capture",
+    enrollLearningAngle = "Learning pill angle...",
 )
 
 private val MandarinStrings = UiStrings(
@@ -255,6 +273,14 @@ private val MandarinStrings = UiStrings(
     chooseVoiceAndDisplay = "语音与清晰显示",
     slowerClearerSpeech = "更慢更清晰的语速",
     slowerSpeechHint = "更适合长辈听清用药说明",
+    enrollStepFront = "正面",
+    enrollStepTilt = "微倾",
+    enrollStepFlipBack = "翻背面",
+    enrollStepBackTilt = "背倾",
+    enrollStepLight = "光线",
+    enrollFlipBanner = "请将药片翻面 · 拍摄背面",
+    enrollStartGuided = "开始引导拍摄",
+    enrollLearningAngle = "正在学习药片角度...",
 )
 
 private val MalayStrings = UiStrings(
@@ -333,6 +359,14 @@ private val MalayStrings = UiStrings(
     chooseVoiceAndDisplay = "Suara & kebolehbacaan",
     slowerClearerSpeech = "Suara lebih perlahan & jelas",
     slowerSpeechHint = "Lebih mudah diikuti oleh warga emas",
+    enrollStepFront = "Depan",
+    enrollStepTilt = "Senget",
+    enrollStepFlipBack = "Terbalik",
+    enrollStepBackTilt = "Belakang",
+    enrollStepLight = "Cahaya",
+    enrollFlipBanner = "TERBALIKKAN PIL · Tunjuk bahagian belakang",
+    enrollStartGuided = "Mula tangkapan berpandu",
+    enrollLearningAngle = "Mempelajari sudut pil...",
 )
 
 private val TamilStrings = UiStrings(
@@ -411,6 +445,14 @@ private val TamilStrings = UiStrings(
     chooseVoiceAndDisplay = "குரல் & தெளிவான காட்சி",
     slowerClearerSpeech = "மெதுவான, தெளிவான பேச்சு",
     slowerSpeechHint = "முதியவர்களுக்கு எளிதில் புரியும்",
+    enrollStepFront = "முன்பக்கம்",
+    enrollStepTilt = "சாய்வு",
+    enrollStepFlipBack = "திருப்பு",
+    enrollStepBackTilt = "பின் சாய்வு",
+    enrollStepLight = "ஒளி",
+    enrollFlipBanner = "மாத்திரையைத் திருப்பவும் · பின்பக்கத்தைக் காட்டுங்கள்",
+    enrollStartGuided = "வழிகாட்டி புகைப்படம் தொடங்கு",
+    enrollLearningAngle = "மாத்திரை கோணத்தை கற்றுக்கொள்கிறது...",
 )
 
 fun uiStringsFor(language: AppLanguage): UiStrings = when (language) {

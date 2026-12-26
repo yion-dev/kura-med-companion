@@ -81,7 +81,7 @@ Everything runs **100% on-device** with **zero `INTERNET` permission** and **`an
 | `55% v6_dinob_kd + 45% ConvNeXt v7` *(CNN+CNN ablation)* | `85.94%` / `0.9807` | `85.57%` / `0.9792` | `85.78%` / `0.9287` | `+0.0254` / `+0.0219` |
 | **`65% v6_dinob_kd + 35% EVA-02-Tiny 336px` (Deployed v0.2.0 CNN+ViT)** | **`86.04%` / `0.9783`** | **`85.38%` / `0.9759`** | **`88.36%` / `0.9390`** *(messy `86.21%`)* | **`+0.0194`** / **`+0.0138`** |
 
-Full benchmark tables (including paired 600-query real uncropped CURE cabinet tests where `v6 + EVA-02-Tiny` hit **`95.83%` Top-1, `73.50%` Auto-Match (`+7.00%` over `v6+cx7`), `0.00%` wrong-pill rate, and `4.33%` unknown-impostor FA**) and unit test coverage (`21` Python ML tests + `57` Android JVM tests) are documented in [`docs/test-results.md`](docs/test-results.md).
+Full benchmark tables (including paired 600-query real uncropped CURE cabinet tests where `v6 + EVA-02-Tiny` hit **`95.83%` Top-1, `73.50%` Auto-Match (`+7.00%` over `v6+cx7`), `0.00%` wrong-pill rate, and `4.33%` unknown-impostor FA**) and unit test coverage (`21` Python ML tests + `59` Android JVM tests) are documented in [`docs/test-results.md`](docs/test-results.md).
 
 ## Current Limitations & Next Validation Steps
 

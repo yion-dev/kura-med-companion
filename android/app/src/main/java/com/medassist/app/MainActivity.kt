@@ -87,6 +87,7 @@ import com.medassist.app.ui.AppIcon
 import com.medassist.app.ui.AppIcons
 import com.medassist.app.ui.AuraMood
 import com.medassist.app.ui.BottleExtractedSummaryScreen
+import com.medassist.app.ui.EnrollmentCoachState
 import com.medassist.app.ui.EnrollmentSegmentBar
 import com.medassist.app.ui.HairlinePillButton
 import com.medassist.app.ui.HealthProfileEditorScreen
@@ -262,6 +263,8 @@ private fun MedAssistAppContent(
     // Embedded Live CameraX state (replaces jumping out to stock Android camera).
     var activeCameraAction by rememberSaveable { mutableStateOf("check_pill") }
     var cameraReturnScreen by rememberSaveable { mutableStateOf<String?>(null) }
+    var enrollCameraProcessing by remember { mutableStateOf(false) }
+    var enrollCameraFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     var expectedCheckMedIdsRaw by rememberSaveable { mutableStateOf("") }
     var expectedCheckSlotId by rememberSaveable { mutableStateOf("") }
     val expectedCheckMedIds = remember(expectedCheckMedIdsRaw) {
@@ -605,15 +608,23 @@ private fun MedAssistAppContent(
         }
     }
 
-    // 2. Process newly enrolled pill angle for the selected medicine (with quality & consistency guards).
+    // 2. Process newly enrolled pill angle for the selected medicine (with continuous in-camera guided coach).
     fun processCapturedEnrollPillPhoto(file: File) {
         val medId = selectedMedicineId
-        overlayScreen = "enroll"
+        val stayInCamera = overlayScreen == "live_camera" && activeCameraAction == "enroll_pill"
+        if (!stayInCamera) {
+            overlayScreen = "enroll"
+        }
         if (medId == null) {
             file.delete()
             return
         }
-        busyMessage = "Learning pill features..."
+        if (stayInCamera) {
+            enrollCameraProcessing = true
+            enrollCameraFeedback = null
+        } else {
+            busyMessage = "Learning pill features..."
+        }
         error = null
         infoBanner = null
         val allMeds = medicines
@@ -622,10 +633,16 @@ private fun MedAssistAppContent(
                 PillMatcher.extractFromFile(context, file)
             }
             busyMessage = null
+            enrollCameraProcessing = false
             if (extracted == null) {
                 file.delete()
-                error = "Could not read this photo. Please try again."
-                speak(error!!)
+                val msg = VoicePhrases.couldNotReadPhoto(profile.language)
+                if (stayInCamera) {
+                    enrollCameraFeedback = msg to true
+                } else {
+                    error = msg
+                }
+                speak(msg)
                 return@launch
             }
 
@@ -642,8 +659,13 @@ private fun MedAssistAppContent(
             )
             if (!consistency.accepted) {
                 file.delete()
-                error = consistency.rejectionReason
-                consistency.rejectionReason?.let { speak(it) }
+                val reason = consistency.rejectionReason ?: VoicePhrases.couldNotReadPhoto(profile.language)
+                if (stayInCamera) {
+                    enrollCameraFeedback = reason to true
+                } else {
+                    error = reason
+                }
+                speak(reason)
                 return@launch
             }
 
@@ -657,6 +679,15 @@ private fun MedAssistAppContent(
             val uiNote = if (warningText != null) "$spokenNote ($warningText)" else spokenNote
             infoBanner = uiNote
             speak(spokenNote)
+
+            if (stayInCamera) {
+                if (count >= MAX_PILL_PHOTOS) {
+                    enrollCameraFeedback = null
+                    overlayScreen = "enroll"
+                } else {
+                    enrollCameraFeedback = (warningText ?: spokenNote) to false
+                }
+            }
         }
     }
 
@@ -961,10 +992,13 @@ private fun MedAssistAppContent(
         }
         error = null
         infoBanner = null
+        enrollCameraProcessing = false
+        enrollCameraFeedback = null
         selectedMedicineId = medicine.id
         cameraReturnScreen = "enroll"
         activeCameraAction = "enroll_pill"
         overlayScreen = "live_camera"
+        speak(VoicePhrases.enrollmentStepPrompt(profile.language, medicine.pillPhotos.size, medicine.name))
     }
 
     fun launchPrescriptionCapture() {
@@ -1170,6 +1204,26 @@ private fun MedAssistAppContent(
                     "check_bottle" -> "Check pack or bottle" to "Point at bottle, box, or blister back — reads barcode & foil"
                     else -> "Check pill" to "Hover steadily until green — tap to confirm"
                 }
+                val activeEnrollMed = if (activeCameraAction == "enroll_pill") {
+                    medicines.firstOrNull { it.id == selectedMedicineId }
+                } else {
+                    null
+                }
+                val enrollCoachState = activeEnrollMed?.let { med ->
+                    val savedCount = med.pillPhotos.size
+                    val step = enrollmentStepGuide(savedCount)
+                    EnrollmentCoachState(
+                        savedCount = savedCount,
+                        maxCount = MAX_PILL_PHOTOS,
+                        recommendedCount = RECOMMENDED_PILL_PHOTOS,
+                        stepBadge = step.badge,
+                        stepInstruction = step.instruction,
+                        isFlipStep = savedCount == 2,
+                        processing = enrollCameraProcessing,
+                        feedbackText = enrollCameraFeedback?.first,
+                        feedbackIsError = enrollCameraFeedback?.second == true,
+                    )
+                }
                 LiveCameraScreen(
                     mode = cameraMode,
                     title = camTitle,
@@ -1179,6 +1233,16 @@ private fun MedAssistAppContent(
                     language = profile.language,
                     chineseOcrEnabled = profile.chineseOcrEnabled,
                     canCheckByPill = hasEnrolledPills,
+                    enrollmentCoach = enrollCoachState,
+                    onFinishEnrollment = if (activeCameraAction == "enroll_pill") {
+                        {
+                            enrollCameraProcessing = false
+                            enrollCameraFeedback = null
+                            overlayScreen = "enroll"
+                        }
+                    } else {
+                        null
+                    },
                     onSwitchCheckMode = if (activeCameraAction == "check_pill" || activeCameraAction == "check_bottle") {
                         { nextMode ->
                             activeCameraAction = if (nextMode == LiveCameraMode.CHECK_BOTTLE) {
@@ -1216,6 +1280,8 @@ private fun MedAssistAppContent(
                         }
                     },
                     onBack = {
+                        enrollCameraProcessing = false
+                        enrollCameraFeedback = null
                         overlayScreen = cameraReturnScreen
                         expectedCheckMedIdsRaw = ""
                         expectedCheckSlotId = ""
@@ -2924,7 +2990,9 @@ private fun EnrollPillScreen(
                     }
                 }
 
+                val strings = MedAssistStrings.current
                 val currentStep = enrollmentStepGuide(medicine.pillPhotos.size)
+                val coverage = PillMatcher.summarizeEnrollment(medicine.pillPhotos)
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -2947,6 +3015,37 @@ private fun EnrollPillScreen(
                         )
                     }
                     EnrollmentSegmentBar(count = medicine.pillPhotos.size, maxPhotos = MAX_PILL_PHOTOS)
+
+                    // Guided coverage pills: at-a-glance Front / Tilt / Back / Imprint status.
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        val chips = buildList {
+                            add((if (coverage.frontCaptured) "✓ ${strings.enrollStepFront}" else "1 ${strings.enrollStepFront}") to coverage.frontCaptured)
+                            add((if (coverage.angledCaptured) "✓ ${strings.enrollStepTilt}" else "2 ${strings.enrollStepTilt}") to coverage.angledCaptured)
+                            add((if (coverage.backCaptured) "✓ ${strings.enrollStepFlipBack}" else "3 ${strings.enrollStepFlipBack}") to coverage.backCaptured)
+                            coverage.detectedImprint?.let { add("✓ $it" to true) }
+                        }
+                        chips.forEach { (label, complete) ->
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (complete) tokens.accentSage.copy(alpha = 0.14f) else tokens.subtleFill,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (complete) tokens.accentSage.copy(alpha = 0.45f) else tokens.hairline,
+                                ),
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (complete) tokens.accentSage else tokens.textSecondary,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                )
+                            }
+                        }
+                    }
                     if (medicine.pillPhotos.size < MAX_PILL_PHOTOS) {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
@@ -3010,7 +3109,13 @@ private fun EnrollPillScreen(
                         )
                     }
 
-                    val slotTags = listOf("FRONT 1", "FRONT 2", "BACK 1", "BACK 2", "EXTRA")
+                    val slotTags = listOf(
+                        "1 · ${strings.enrollStepFront}",
+                        "2 · ${strings.enrollStepTilt}",
+                        "3 · ${strings.enrollStepFlipBack}",
+                        "4 · ${strings.enrollStepBackTilt}",
+                        "5 · ${strings.enrollStepLight}",
+                    )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         itemsIndexed(medicine.pillPhotos, key = { _, p -> p.filePath }) { idx, photo ->
                             Box(
@@ -3023,6 +3128,20 @@ private fun EnrollPillScreen(
                                     contentDescription = "Enrolled pill photo ${idx + 1} for ${medicine.name}",
                                     modifier = Modifier.fillMaxSize(),
                                 )
+                                if (photo.imprintText.trim().length >= 2) {
+                                    Surface(
+                                        color = tokens.accentSage.copy(alpha = 0.88f),
+                                        shape = RoundedCornerShape(50),
+                                        modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
+                                    ) {
+                                        Text(
+                                            text = photo.imprintText.trim(),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = Color.Black,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        )
+                                    }
+                                }
                                 Surface(
                                     color = Color.Black.copy(alpha = 0.72f),
                                     shape = RoundedCornerShape(50),
@@ -3090,11 +3209,12 @@ private fun EnrollPillScreen(
 
             Spacer(Modifier.height(10.dp))
             val btnStep = enrollmentStepGuide(medicine.pillPhotos.size)
+            val stringsBottom = MedAssistStrings.current
             PrimaryWhitePillButton(
-                text = if (medicine.pillPhotos.size >= MAX_PILL_PHOTOS) {
-                    "All $MAX_PILL_PHOTOS angles saved"
-                } else {
-                    "${btnStep.buttonText} (${medicine.pillPhotos.size}/$MAX_PILL_PHOTOS)"
+                text = when {
+                    medicine.pillPhotos.size >= MAX_PILL_PHOTOS -> "All $MAX_PILL_PHOTOS angles saved"
+                    medicine.pillPhotos.isEmpty() -> "${stringsBottom.enrollStartGuided} (0/$MAX_PILL_PHOTOS)"
+                    else -> "${btnStep.buttonText} (${medicine.pillPhotos.size}/$MAX_PILL_PHOTOS)"
                 },
                 enabled = busyMessage == null && medicine.pillPhotos.size < MAX_PILL_PHOTOS,
                 onClick = onTakePillPhoto,
@@ -3105,7 +3225,7 @@ private fun EnrollPillScreen(
                 onClick = onBack,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) {
-                Text("Done", color = tokens.textSecondary, style = MaterialTheme.typography.bodyMedium)
+                Text(stringsBottom.done, color = tokens.textSecondary, style = MaterialTheme.typography.bodyMedium)
             }
         }
     }

@@ -72,6 +72,14 @@ data class EnrollmentConsistency(
     val warning: String? = null,
 )
 
+data class EnrollmentCoverageSummary(
+    val photoCount: Int,
+    val frontCaptured: Boolean,
+    val angledCaptured: Boolean,
+    val backCaptured: Boolean,
+    val detectedImprint: String?,
+)
+
 data class PillCandidate(
     val medicine: Medicine,
     val similarity: Float,
@@ -1170,6 +1178,34 @@ object PillMatcher {
             val bestSame = targetMedicine.pillPhotos.maxOf { viewSimilarity(it) }
             if (bestSame < 0.58f) {
                 warnings.add("Looks quite different from your other ${targetMedicine.name} photos — double-check it is the same pill.")
+            } else {
+                // Near-duplicate angle coaching (non-blocking so blank symmetric pills always enroll cleanly).
+                val existingCount = targetMedicine.pillPhotos.size
+                var maxNeuralSim = 0f
+                var maxColorSim = 0f
+                var maxShapeSim = 0f
+                var matchedExistingImprint = false
+                for (ref in targetMedicine.pillPhotos) {
+                    val cSim = cosineSimilarity(qColor, ref.colorHist)
+                    val sSim = (1f - abs(newPhoto.aspectRatio - ref.aspectRatio)).coerceIn(0f, 1f)
+                    val nSim = if (hasNeural) (compatibleNeuralSimilarity(qNeural, ref.neuralEmbedding) ?: 0f) else cSim
+                    if (nSim > maxNeuralSim) {
+                        maxNeuralSim = nSim
+                        maxColorSim = cSim
+                        maxShapeSim = sSim
+                    }
+                    if (newPhoto.imprintText.length >= 2 &&
+                        ref.imprintText.length >= 2 &&
+                        imprintsMatch(newPhoto.imprintText, ref.imprintText)
+                    ) {
+                        matchedExistingImprint = true
+                    }
+                }
+                if (existingCount >= 2 && matchedExistingImprint && maxNeuralSim >= 0.92f) {
+                    warnings.add("Same imprint side detected — flip the pill over if the other side looks different.")
+                } else if (maxNeuralSim >= 0.975f && maxColorSim >= 0.97f && maxShapeSim >= 0.96f) {
+                    warnings.add("Very similar to a saved angle — tilt or flip the pill slightly for the next shot.")
+                }
             }
         }
 
@@ -1190,6 +1226,21 @@ object PillMatcher {
         return EnrollmentConsistency(
             accepted = true,
             warning = warnings.firstOrNull(),
+        )
+    }
+
+    /**
+     * Summarizes multi-angle enrollment coverage (Front, Angled, Back, detected debossed imprint)
+     * so seniors and caregivers can confirm both sides are enrolled at a glance.
+     */
+    fun summarizeEnrollment(photos: List<PillPhoto>): EnrollmentCoverageSummary {
+        val imprint = photos.firstOrNull { it.imprintText.trim().length >= 2 }?.imprintText?.trim()
+        return EnrollmentCoverageSummary(
+            photoCount = photos.size,
+            frontCaptured = photos.isNotEmpty(),
+            angledCaptured = photos.size >= 2,
+            backCaptured = photos.size >= 3,
+            detectedImprint = imprint,
         )
     }
 
