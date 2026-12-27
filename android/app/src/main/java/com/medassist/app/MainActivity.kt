@@ -90,6 +90,7 @@ import com.medassist.app.ui.AuraMood
 import com.medassist.app.ui.BottleExtractedSummaryScreen
 import com.medassist.app.ui.EnrollmentCoachState
 import com.medassist.app.ui.EnrollmentSegmentBar
+import com.medassist.app.ui.GuidedPillMotionGlyph
 import com.medassist.app.ui.HairlinePillButton
 import com.medassist.app.ui.HealthProfileEditorScreen
 import com.medassist.app.ui.LiveCameraMode
@@ -3142,20 +3143,30 @@ private fun EnrollPillScreen(
                             ),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                             ) {
-                                Text(
-                                    text = currentStep.badge,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (medicine.pillPhotos.size == 2) tokens.accentAmber else tokens.accentSage,
+                                GuidedPillMotionGlyph(
+                                    stepIndex = medicine.pillPhotos.size,
+                                    size = 62.dp,
                                 )
-                                Text(
-                                    text = currentStep.instruction,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = tokens.textPrimary,
-                                )
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(
+                                        text = currentStep.badge,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (medicine.pillPhotos.size == 2) tokens.accentAmber else tokens.accentSage,
+                                    )
+                                    Text(
+                                        text = currentStep.instruction,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = tokens.textPrimary,
+                                    )
+                                }
                             }
                         }
                     } else {

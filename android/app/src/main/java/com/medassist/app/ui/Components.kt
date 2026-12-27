@@ -70,7 +70,11 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -1200,6 +1204,291 @@ fun SlimConfidenceBar(
                 .clip(RoundedCornerShape(999.dp))
                 .background(accentColor),
         )
+    }
+}
+
+/**
+ * Interactive 3D-style motion demonstration glyph for guided multi-angle pill enrollment:
+ * - Step 0 (Front): Pill glides down into target ring with Front imprint side ("A") up.
+ * - Step 1 (Tilt): Front side rocks gently in 3D to show tilting/rotating slightly.
+ * - Step 2 (Flip Back): Smooth 180-degree 3D coin-flip from Front ("A") -> Back ("B") with amber flip arc.
+ * - Step 3 (Back Tilt): Back side ("B") rocks gently in 3D to show angled back capture.
+ * - Step 4 (Light): Soft golden light sweep across the pill for everyday lighting capture.
+ */
+@Composable
+fun GuidedPillMotionGlyph(
+    stepIndex: Int,
+    modifier: Modifier = Modifier,
+    size: Dp = 56.dp,
+    onDarkHud: Boolean = false,
+) {
+    val tokens = MedAssistThemeTokens.colors
+    val clampedStep = stepIndex.coerceIn(0, 4)
+    val transition = rememberInfiniteTransition(label = "guided-pill-motion-$clampedStep")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(
+                durationMillis = when (clampedStep) {
+                    2 -> 2400
+                    0 -> 1900
+                    else -> 2100
+                },
+                easing = FastOutSlowInEasing,
+            ),
+            repeatMode = if (clampedStep == 2 || clampedStep == 4) RepeatMode.Restart else RepeatMode.Reverse,
+        ),
+        label = "guided-pill-phase",
+    )
+
+    // Derive 3D transform & which face is currently visible (Front "A" vs Back "B").
+    var rotY = 0f
+    var rotX = 0f
+    var rotZ = 0f
+    var liftY = 0f
+    var showingBack = clampedStep == 3
+    var shadowScale = 1f
+
+    when (clampedStep) {
+        0 -> {
+            // Step 0: Smooth settle into center ring.
+            liftY = -6f * (1f - phase)
+            shadowScale = 0.72f + 0.28f * phase
+            showingBack = false
+        }
+        1 -> {
+            // Step 1: Front side rocking/tilting gently.
+            val swing = (phase - 0.5f) * 2f // -1..+1
+            rotZ = swing * 22f
+            rotX = 18f * (1f - kotlin.math.abs(swing) * 0.4f)
+            rotY = swing * 24f
+            showingBack = false
+        }
+        2 -> {
+            // Step 2: 0..0.18 hold Front -> 0.18..0.60 smooth 180 deg flip -> 0.60..0.88 hold Back -> 0.88..1.00 quick return.
+            val flipProgress = when {
+                phase < 0.18f -> 0f
+                phase < 0.60f -> ((phase - 0.18f) / 0.42f).coerceIn(0f, 1f)
+                phase < 0.88f -> 1f
+                else -> (1f - (phase - 0.88f) / 0.12f).coerceIn(0f, 1f)
+            }
+            rotY = flipProgress * 180f
+            val midArc = kotlin.math.sin(flipProgress * Math.PI).toFloat()
+            liftY = -8f * midArc
+            shadowScale = 1f - 0.35f * midArc
+            showingBack = rotY > 90f
+        }
+        3 -> {
+            // Step 3: Back side ("B") rocking/tilting gently.
+            val swing = (phase - 0.5f) * 2f
+            rotZ = swing * 22f
+            rotX = 18f * (1f - kotlin.math.abs(swing) * 0.4f)
+            rotY = swing * 24f
+            showingBack = true
+        }
+        else -> {
+            // Step 4: Everyday light shimmer sweep.
+            rotX = 10f
+            showingBack = false
+        }
+    }
+
+    val containerBg = when {
+        onDarkHud && clampedStep == 2 -> tokens.accentAmber.copy(alpha = 0.16f)
+        onDarkHud -> Color.White.copy(alpha = 0.10f)
+        clampedStep == 2 -> tokens.accentAmber.copy(alpha = 0.14f)
+        else -> tokens.subtleFill
+    }
+    val containerBorder = when {
+        clampedStep == 2 -> tokens.accentAmber.copy(alpha = 0.65f)
+        onDarkHud -> Color.White.copy(alpha = 0.24f)
+        else -> tokens.hairline
+    }
+    val accentColor = if (clampedStep == 2) tokens.accentAmber else tokens.accentSage
+    val frontFaceColor = Color(0xFFF6F4EE)
+    val backFaceColor = Color(0xFFFFE4B5)
+    val pillEdgeColor = if (showingBack) tokens.accentAmber else Color(0xFF9EA5B0)
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(14.dp))
+            .background(containerBg)
+            .border(1.dp, containerBorder, RoundedCornerShape(14.dp)),
+    ) {
+        // Background guides: target ring (Step 0), tilt arcs (Step 1/3), flip arrow (Step 2), light sweep (Step 4) + soft shadow.
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val cx = this.size.width / 2f
+            val cy = this.size.height / 2f
+            val r = this.size.minDimension * 0.38f
+
+            // Ground shadow beneath the pill
+            drawOval(
+                color = Color.Black.copy(alpha = if (onDarkHud) 0.45f else 0.20f),
+                topLeft = Offset(cx - r * 0.65f * shadowScale, cy + r * 0.52f),
+                size = androidx.compose.ui.geometry.Size(r * 1.30f * shadowScale, r * 0.28f * shadowScale),
+            )
+
+            when (clampedStep) {
+                0 -> {
+                    val ringScale = 0.94f + 0.08f * phase
+                    drawCircle(
+                        color = accentColor.copy(alpha = 0.65f),
+                        radius = r * 1.05f * ringScale,
+                        center = Offset(cx, cy),
+                        style = Stroke(
+                            width = 1.6.dp.toPx(),
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f),
+                        ),
+                    )
+                }
+                1, 3 -> {
+                    // Dual subtle curved tilt arrows on left & right edges
+                    val arcInset = this.size.minDimension * 0.14f
+                    val arcSize = androidx.compose.ui.geometry.Size(
+                        this.size.width - arcInset * 2f,
+                        this.size.height - arcInset * 2f,
+                    )
+                    drawArc(
+                        color = accentColor.copy(alpha = 0.72f),
+                        startAngle = -35f,
+                        sweepAngle = 70f,
+                        useCenter = false,
+                        topLeft = Offset(arcInset, arcInset),
+                        size = arcSize,
+                        style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round),
+                    )
+                    drawArc(
+                        color = accentColor.copy(alpha = 0.72f),
+                        startAngle = 145f,
+                        sweepAngle = 70f,
+                        useCenter = false,
+                        topLeft = Offset(arcInset, arcInset),
+                        size = arcSize,
+                        style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round),
+                    )
+                }
+                2 -> {
+                    // Bold amber curved flip-over arrow across the top of the pill
+                    val arcW = this.size.width * 0.64f
+                    val arcH = this.size.height * 0.34f
+                    val topY = this.size.height * 0.12f
+                    drawArc(
+                        color = tokens.accentAmber,
+                        startAngle = 200f,
+                        sweepAngle = 140f,
+                        useCenter = false,
+                        topLeft = Offset((this.size.width - arcW) / 2f, topY),
+                        size = androidx.compose.ui.geometry.Size(arcW, arcH),
+                        style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
+                    )
+                    // Arrowhead at right end of top flip arc
+                    val tipX = (this.size.width + arcW) / 2f - 2.dp.toPx()
+                    val tipY = topY + arcH * 0.34f
+                    val arrow = Path().apply {
+                        moveTo(tipX - 5.dp.toPx(), tipY - 1.5.dp.toPx())
+                        lineTo(tipX + 1.dp.toPx(), tipY + 1.dp.toPx())
+                        lineTo(tipX - 1.dp.toPx(), tipY - 5.5.dp.toPx())
+                    }
+                    drawPath(
+                        path = arrow,
+                        color = tokens.accentAmber,
+                        style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
+                    )
+                }
+                4 -> {
+                    // Sweeping golden diagonal light beam
+                    val sweepX = -this.size.width * 0.4f + this.size.width * 1.8f * phase
+                    drawLine(
+                        brush = Brush.linearGradient(
+                            colors = listOf(Color.Transparent, tokens.accentAmber.copy(alpha = 0.55f), Color.Transparent),
+                            start = Offset(sweepX - 14.dp.toPx(), 0f),
+                            end = Offset(sweepX + 14.dp.toPx(), this.size.height),
+                        ),
+                        start = Offset(sweepX, 0f),
+                        end = Offset(sweepX - 10.dp.toPx(), this.size.height),
+                        strokeWidth = 10.dp.toPx(),
+                    )
+                }
+            }
+        }
+
+        // Animated 3D Pill body (flips/tilts in true perspective!)
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(size * 0.54f)
+                .graphicsLayer {
+                    translationY = liftY.dp.toPx()
+                    rotationX = rotX
+                    rotationY = rotY
+                    rotationZ = rotZ
+                    cameraDistance = 10f * density
+                },
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val radius = this.size.minDimension * 0.44f
+                val center = Offset(this.size.width / 2f, this.size.height / 2f)
+                val baseColor = if (showingBack) backFaceColor else frontFaceColor
+
+                // 3D shaded tablet face
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color.White,
+                            baseColor,
+                            baseColor.copy(alpha = 0.85f),
+                        ),
+                        center = Offset(center.x - radius * 0.25f, center.y - radius * 0.25f),
+                        radius = radius * 1.35f,
+                    ),
+                    radius = radius,
+                    center = center,
+                )
+                drawCircle(
+                    color = pillEdgeColor,
+                    radius = radius,
+                    center = center,
+                    style = Stroke(width = 1.6.dp.toPx()),
+                )
+
+                if (!showingBack) {
+                    // Side A (Front): crisp debossed score line + subtle imprint bars
+                    drawLine(
+                        color = Color(0xFF4B525C),
+                        start = Offset(center.x - radius * 0.62f, center.y),
+                        end = Offset(center.x + radius * 0.62f, center.y),
+                        strokeWidth = 1.8.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                    drawCircle(
+                        color = Color(0xFF4B525C).copy(alpha = 0.7f),
+                        radius = 1.6.dp.toPx(),
+                        center = Offset(center.x, center.y - radius * 0.36f),
+                    )
+                } else {
+                    // Side B (Back): distinct smooth reverse side with warm amber ring + two small dots
+                    drawCircle(
+                        color = tokens.accentAmber.copy(alpha = 0.55f),
+                        radius = radius * 0.64f,
+                        center = center,
+                        style = Stroke(width = 1.3.dp.toPx()),
+                    )
+                    drawCircle(
+                        color = Color(0xFF6B4800).copy(alpha = 0.8f),
+                        radius = 1.8.dp.toPx(),
+                        center = Offset(center.x - radius * 0.22f, center.y),
+                    )
+                    drawCircle(
+                        color = Color(0xFF6B4800).copy(alpha = 0.8f),
+                        radius = 1.8.dp.toPx(),
+                        center = Offset(center.x + radius * 0.22f, center.y),
+                    )
+                }
+            }
+        }
     }
 }
 

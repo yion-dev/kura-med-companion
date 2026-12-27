@@ -1459,47 +1459,58 @@ private fun GuidedEnrollmentCameraHud(
                 .fillMaxWidth()
                 .semantics { liveRegion = LiveRegionMode.Polite },
         ) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                GuidedPillMotionGlyph(
+                    stepIndex = coach.savedCount,
+                    size = 52.dp,
+                    onDarkHud = true,
+                )
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier.weight(1f),
                 ) {
-                    if (coach.processing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(14.dp),
-                            strokeWidth = 2.dp,
-                            color = Color.White,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (coach.processing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = Color.White,
+                            )
+                        }
+                        Text(
+                            text = when {
+                                coach.processing -> strings.enrollLearningAngle.uppercase()
+                                coach.isFlipStep -> strings.enrollFlipBanner
+                                else -> coach.stepBadge
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.8.sp,
+                            ),
+                            color = when {
+                                coach.isFlipStep && !coach.processing -> tokens.accentAmber
+                                else -> Color.White
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     Text(
-                        text = when {
-                            coach.processing -> strings.enrollLearningAngle.uppercase()
-                            coach.isFlipStep -> strings.enrollFlipBanner
-                            else -> coach.stepBadge
-                        },
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 0.8.sp,
-                        ),
-                        color = when {
-                            coach.isFlipStep && !coach.processing -> tokens.accentAmber
-                            else -> Color.White
-                        },
-                        maxLines = 1,
+                        text = coach.feedbackText ?: coach.stepInstruction,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                        color = Color.White.copy(alpha = 0.92f),
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Text(
-                    text = coach.feedbackText ?: coach.stepInstruction,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
-                    color = Color.White.copy(alpha = 0.92f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
         }
     }
