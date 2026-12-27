@@ -19,6 +19,7 @@ import com.adamglin.phosphoricons.light.Plus
 import com.adamglin.phosphoricons.light.Scan
 import com.adamglin.phosphoricons.light.SpeakerHigh
 import com.adamglin.phosphoricons.light.Sun
+import com.adamglin.phosphoricons.light.Trash
 import com.adamglin.phosphoricons.light.User
 import com.adamglin.phosphoricons.light.X
 
@@ -45,4 +46,5 @@ object AppIcons {
     val Sun: ImageVector = PhosphorIcons.Light.Sun
     val Scan: ImageVector = PhosphorIcons.Light.Scan
     val Frame: ImageVector = PhosphorIcons.Light.FrameCorners
+    val Trash: ImageVector = PhosphorIcons.Light.Trash
 }

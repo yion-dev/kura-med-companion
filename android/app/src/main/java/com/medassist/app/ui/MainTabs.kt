@@ -1208,10 +1208,45 @@ fun PillsTabScreen(
     error: String?,
     onSelectMedicine: (Medicine) -> Unit,
     onSpeakMedicine: (Medicine) -> Unit,
+    onDeleteMedicine: (Medicine) -> Unit,
     onOpenAddMenu: () -> Unit,
 ) {
     val tokens = MedAssistThemeTokens.colors
     var filter by rememberSaveable { mutableStateOf("All") }
+    var medicinePendingDelete by remember { mutableStateOf<Medicine?>(null) }
+
+    medicinePendingDelete?.let { target ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { medicinePendingDelete = null },
+            containerColor = tokens.surfaceCard,
+            titleContentColor = tokens.textPrimary,
+            textContentColor = tokens.textSecondary,
+            title = { Text("Delete ${target.name}?", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Text(
+                    "This removes ${target.name} and its ${target.pillPhotos.size} saved pill photo(s) from this phone.",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.Button(
+                    onClick = {
+                        medicinePendingDelete = null
+                        onDeleteMedicine(target)
+                    },
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = tokens.accentCrimson,
+                        contentColor = Color.Black,
+                    ),
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { medicinePendingDelete = null }) {
+                    Text(MedAssistStrings.current.cancel, color = tokens.textSecondary)
+                }
+            },
+        )
+    }
 
     val filtered = remember(medicines, filter) {
         when (filter) {
@@ -1320,6 +1355,8 @@ fun PillsTabScreen(
                         medicine = medicine,
                         onClick = { onSelectMedicine(medicine) },
                         onSpeak = { onSpeakMedicine(medicine) },
+                        onDelete = { medicinePendingDelete = medicine },
+                        modifier = Modifier.animateItem(),
                     )
                 }
             }
@@ -1332,6 +1369,8 @@ private fun PillCabinetCard(
     medicine: Medicine,
     onClick: () -> Unit,
     onSpeak: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val tokens = MedAssistThemeTokens.colors
     val photoCount = medicine.pillPhotos.size
@@ -1341,8 +1380,8 @@ private fun PillCabinetCard(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
         color = tokens.surfaceCard,
-        border = BorderStroke(1.dp, if (ready) tokens.hairline else Color.White.copy(alpha = 0.24f)),
-        modifier = Modifier.fillMaxWidth(),
+        border = BorderStroke(1.dp, if (ready) tokens.hairline else tokens.hairlineStrong),
+        modifier = modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -1420,13 +1459,23 @@ private fun PillCabinetCard(
                 )
             }
 
-            IconButton(onClick = onSpeak, modifier = Modifier.size(44.dp)) {
-                AppIcon(
-                    icon = AppIcons.Volume,
-                    contentDescription = "Read ${medicine.name} aloud",
-                    size = 20.dp,
-                    tint = tokens.textSecondary,
-                )
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onSpeak, modifier = Modifier.size(44.dp)) {
+                    AppIcon(
+                        icon = AppIcons.Volume,
+                        contentDescription = "Read ${medicine.name} aloud",
+                        size = 20.dp,
+                        tint = tokens.textSecondary,
+                    )
+                }
+                IconButton(onClick = onDelete, modifier = Modifier.size(44.dp)) {
+                    AppIcon(
+                        icon = AppIcons.Trash,
+                        contentDescription = "Delete ${medicine.name}",
+                        size = 19.dp,
+                        tint = tokens.accentCrimson.copy(alpha = 0.85f),
+                    )
+                }
             }
         }
     }

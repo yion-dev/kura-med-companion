@@ -1,7 +1,15 @@
 package com.medassist.app.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -10,6 +18,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,6 +71,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -341,9 +351,17 @@ fun PrimaryWhitePillButton(
     showArrow: Boolean = true,
 ) {
     val tokens = MedAssistThemeTokens.colors
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.965f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+        label = "primary-btn-scale",
+    )
     Button(
         onClick = onClick,
         enabled = enabled,
+        interactionSource = interactionSource,
         shape = RoundedCornerShape(26.dp),
         contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp),
         colors = ButtonDefaults.buttonColors(
@@ -352,7 +370,12 @@ fun PrimaryWhitePillButton(
             disabledContainerColor = tokens.pillWhiteBg.copy(alpha = 0.22f),
             disabledContentColor = tokens.textMuted,
         ),
-        modifier = modifier.heightIn(min = 54.dp),
+        modifier = modifier
+            .heightIn(min = 54.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
     ) {
         Text(
             text = if (showArrow) "$text  →" else text,
@@ -372,9 +395,17 @@ fun HairlinePillButton(
     icon: ImageVector? = null,
 ) {
     val tokens = MedAssistThemeTokens.colors
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.965f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+        label = "hairline-btn-scale",
+    )
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
+        interactionSource = interactionSource,
         shape = RoundedCornerShape(26.dp),
         contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp),
         border = BorderStroke(if (tokens.isHighContrast) 1.5.dp else 1.dp, if (enabled) tokens.hairlineStrong else tokens.hairline),
@@ -382,7 +413,12 @@ fun HairlinePillButton(
             containerColor = tokens.subtleFill,
             contentColor = tokens.textPrimary,
         ),
-        modifier = modifier.heightIn(min = 52.dp),
+        modifier = modifier
+            .heightIn(min = 52.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
     ) {
         if (icon != null) {
             AppIcon(icon = icon, contentDescription = null, size = 18.dp, tint = tokens.textPrimary)
@@ -667,13 +703,36 @@ fun ObsidianCenterCameraDock(
             }
         }
 
-        // Oversized, glowing center Scan button popping above the dock with clear SCAN label.
+        // Oversized, gently breathing center Scan button popping above the dock with tactile press spring.
+        val scanInteraction = remember { MutableInteractionSource() }
+        val scanPressed by scanInteraction.collectIsPressedAsState()
+        val scanScale by animateFloatAsState(
+            targetValue = if (scanPressed && cameraEnabled) 0.92f else 1f,
+            animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium),
+            label = "scan-dock-scale",
+        )
+        val pulseTransition = rememberInfiniteTransition(label = "scan-glow-pulse")
+        val glowPulse by pulseTransition.animateFloat(
+            initialValue = 0.86f,
+            targetValue = 1.12f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2600, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "scan-glow-alpha",
+        )
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .navigationBarsPadding()
                 .padding(bottom = 12.dp)
+                .graphicsLayer {
+                    scaleX = scanScale
+                    scaleY = scanScale
+                }
                 .clickable(
+                    interactionSource = scanInteraction,
+                    indication = null,
                     enabled = cameraEnabled,
                     role = Role.Button,
                     onClick = onCheckPillCamera,
@@ -688,13 +747,14 @@ fun ObsidianCenterCameraDock(
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val glowColor = tokens.pillWhiteBg
-                    val outerAlpha = if (tokens.isLight) 0.18f else 0.36f
-                    val midAlpha = if (tokens.isLight) 0.06f else 0.12f
+                    val pulseFactor = if (cameraEnabled && !tokens.isHighContrast) glowPulse else 1f
+                    val outerAlpha = (if (tokens.isLight) 0.18f else 0.36f) * pulseFactor
+                    val midAlpha = (if (tokens.isLight) 0.06f else 0.12f) * pulseFactor
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                glowColor.copy(alpha = if (cameraEnabled) outerAlpha else 0.06f),
-                                glowColor.copy(alpha = if (cameraEnabled) midAlpha else 0.02f),
+                                glowColor.copy(alpha = if (cameraEnabled) outerAlpha.coerceIn(0f, 0.55f) else 0.06f),
+                                glowColor.copy(alpha = if (cameraEnabled) midAlpha.coerceIn(0f, 0.25f) else 0.02f),
                                 Color.Transparent,
                             ),
                         ),
@@ -740,6 +800,16 @@ private fun DockTabItem(
     modifier: Modifier = Modifier,
 ) {
     val tokens = MedAssistThemeTokens.colors
+    val tintColor by animateColorAsState(
+        targetValue = if (active) tokens.textPrimary else tokens.textMuted,
+        animationSpec = tween(200),
+        label = "dock-tab-tint",
+    )
+    val iconScale by animateFloatAsState(
+        targetValue = if (active) 1.08f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMediumLow),
+        label = "dock-tab-scale",
+    )
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -757,12 +827,16 @@ private fun DockTabItem(
             icon = tab.icon,
             contentDescription = null,
             size = 22.dp,
-            tint = if (active) tokens.textPrimary else tokens.textMuted,
+            tint = tintColor,
+            modifier = Modifier.graphicsLayer {
+                scaleX = iconScale
+                scaleY = iconScale
+            },
         )
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-            color = if (active) tokens.textPrimary else tokens.textMuted,
+            color = tintColor,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
@@ -1075,14 +1149,26 @@ fun EnrollmentSegmentBar(
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         for (i in 1..maxPhotos) {
+            val filled = i <= count
+            val segColor by animateColorAsState(
+                targetValue = if (filled) tokens.accentSage else tokens.hairline,
+                animationSpec = tween(260),
+                label = "enroll-seg-color-$i",
+            )
+            val segHeight by animateDpAsState(
+                targetValue = if (filled) 4.dp else 3.dp,
+                animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium),
+                label = "enroll-seg-height-$i",
+            )
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(3.dp)
+                    .height(segHeight)
                     .clip(RoundedCornerShape(999.dp))
-                    .background(if (i <= count) tokens.textPrimary else tokens.hairline),
+                    .background(segColor),
             )
         }
     }
@@ -1095,16 +1181,21 @@ fun SlimConfidenceBar(
     modifier: Modifier = Modifier,
 ) {
     val tokens = MedAssistThemeTokens.colors
+    val animatedFraction by animateFloatAsState(
+        targetValue = fraction.coerceIn(0f, 1f),
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = 220f),
+        label = "confidence-bar-fill",
+    )
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(3.dp)
+            .height(4.dp)
             .clip(RoundedCornerShape(999.dp))
             .background(tokens.hairline),
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth(fraction.coerceIn(0f, 1f))
+                .fillMaxWidth(animatedFraction)
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(999.dp))
                 .background(accentColor),

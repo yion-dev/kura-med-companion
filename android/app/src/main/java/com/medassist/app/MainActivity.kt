@@ -68,6 +68,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -353,6 +354,20 @@ private fun MedAssistAppContent(
         medicines = updated
         AppStore.saveMedicines(context, updated)
         ReminderScheduler.syncAlarms(context, updated, routineSlots, remindersEnabled, profile.language)
+    }
+
+    fun deleteMedicine(medicine: Medicine) {
+        medicine.pillPhotos.forEach { File(it.filePath).delete() }
+        if (medicine.labelPhotoPath.isNotBlank()) File(medicine.labelPhotoPath).delete()
+        File(context.filesDir, "pill-photos/${medicine.id}").deleteRecursively()
+        updateMedicines(medicines.filterNot { it.id == medicine.id })
+        if (selectedMedicineId == medicine.id) selectedMedicineId = null
+        if (editingMedicineId == medicine.id) editingMedicineId = null
+        if (overlayScreen == "enroll" || overlayScreen == "review") overlayScreen = null
+        error = null
+        infoBanner = "Removed ${medicine.name}."
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        speak("Removed ${medicine.name}.")
     }
 
     fun updateProfile(updated: UserProfile) {
@@ -1449,6 +1464,12 @@ private fun MedAssistAppContent(
                         launchLabelCapture(keepEditingId = editingMed != null, target = "review")
                     },
                     onTakeOrRetakePillPhoto = { launchDraftPillCapture() },
+                    onDeleteMedicine = editingMed?.let { target ->
+                        {
+                            clearDraftCaptures(deleteUnusedFiles = true)
+                            deleteMedicine(target)
+                        }
+                    },
                     onBack = {
                         error = null
                         clearDraftCaptures(deleteUnusedFiles = true)
@@ -1594,17 +1615,7 @@ private fun MedAssistAppContent(
                             }
                             speak(parts.joinToString(". "))
                         },
-                        onDeleteMedicine = {
-                            medicine.pillPhotos.forEach { File(it.filePath).delete() }
-                            if (medicine.labelPhotoPath.isNotBlank()) File(medicine.labelPhotoPath).delete()
-                            File(context.filesDir, "pill-photos/${medicine.id}").deleteRecursively()
-                            updateMedicines(medicines.filterNot { it.id == medicine.id })
-                            selectedMedicineId = null
-                            overlayScreen = null
-                            error = null
-                            infoBanner = null
-                            speak("Removed ${medicine.name}.")
-                        },
+                        onDeleteMedicine = { deleteMedicine(medicine) },
                         onBack = {
                             overlayScreen = null
                             error = null
@@ -1949,6 +1960,7 @@ private fun MedAssistAppContent(
                                         }
                                         speak(line)
                                     },
+                                    onDeleteMedicine = { med -> deleteMedicine(med) },
                                     onOpenAddMenu = { showAddSheet = true },
                                 )
 
@@ -2124,11 +2136,46 @@ private fun ReviewMedicineScreen(
     error: String?,
     onRetakeBottlePhoto: () -> Unit,
     onTakeOrRetakePillPhoto: () -> Unit,
+    onDeleteMedicine: (() -> Unit)? = null,
     onBack: () -> Unit,
     onSave: (String, String, String, String, String, PillAppearance, String, List<MedicineReminderTime>, Boolean) -> Unit,
 ) {
     val tokens = MedAssistThemeTokens.colors
     val isEditing = existingMedicine != null
+    var showDeleteDialog by remember { mutableStateOf(false) }
+
+    if (showDeleteDialog && existingMedicine != null && onDeleteMedicine != null) {
+        AlertDialog(
+            onDismissRequest = { showDeleteDialog = false },
+            containerColor = tokens.surfaceCard,
+            titleContentColor = tokens.textPrimary,
+            textContentColor = tokens.textSecondary,
+            title = { Text("Delete ${existingMedicine.name}?", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Text(
+                    "This removes ${existingMedicine.name} and its ${existingMedicine.pillPhotos.size} saved pill photo(s) from this phone.",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteDialog = false
+                        onDeleteMedicine()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = tokens.accentCrimson,
+                        contentColor = Color.Black,
+                    ),
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteDialog = false }) {
+                    Text(MedAssistStrings.current.cancel, color = tokens.textSecondary)
+                }
+            },
+        )
+    }
     val parsed = remember(recognizedText) { LabelParser.parse(recognizedText) }
     val stateKey = existingMedicine?.id ?: recognizedText
 
@@ -2720,6 +2767,25 @@ private fun ReviewMedicineScreen(
                         onClick = { onSave(name, brandName, purpose, dose, quantityPerDose, currentAppearance, schedule, reminderTimes, false) },
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    if (onDeleteMedicine != null) {
+                        Spacer(Modifier.height(4.dp))
+                        TextButton(
+                            onClick = { showDeleteDialog = true },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                AppIcon(AppIcons.Trash, null, size = 18.dp, tint = tokens.accentCrimson)
+                                Text(
+                                    text = "Delete medicine",
+                                    color = tokens.accentCrimson,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
+                        }
+                    }
                 }
                 hasDraftPillPhoto -> {
                     // Primary CTA nudges user to complete Front + Back enrollment (only 1/5 photo so far!).
@@ -2864,7 +2930,7 @@ private fun EnrollPillScreen(
     if (showDeleteDialog) {
         AlertDialog(
             onDismissRequest = { showDeleteDialog = false },
-            containerColor = Color(0xFF14161A),
+            containerColor = tokens.surfaceCard,
             titleContentColor = tokens.textPrimary,
             textContentColor = tokens.textSecondary,
             title = { Text("Delete ${medicine.name}?", style = MaterialTheme.typography.titleLarge) },
@@ -3325,7 +3391,7 @@ private fun PillCheckResultScreen(
                     Text(
                         text = when (result.checkMethod) {
                             CheckMethod.BOTTLE_OCR -> "Bottle Label OCR · On-device"
-                            CheckMethod.NEURAL_PILL -> "MobileNetV3 · On-device"
+                            CheckMethod.NEURAL_PILL -> "CNN + DINOv2 · On-device"
                             CheckMethod.FALLBACK_PILL -> "Color & Shape · On-device"
                         },
                         style = MaterialTheme.typography.labelSmall,
@@ -3342,6 +3408,24 @@ private fun PillCheckResultScreen(
                 }
             }
 
+            var verdictRevealed by remember(result.queryPhotoPath, result.status) { mutableStateOf(false) }
+            LaunchedEffect(result.queryPhotoPath, result.status) {
+                verdictRevealed = true
+            }
+            val verdictScale by androidx.compose.animation.core.animateFloatAsState(
+                targetValue = if (verdictRevealed) 1f else 0.93f,
+                animationSpec = androidx.compose.animation.core.spring(
+                    dampingRatio = 0.7f,
+                    stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
+                ),
+                label = "verdict-scale",
+            )
+            val verdictAlpha by androidx.compose.animation.core.animateFloatAsState(
+                targetValue = if (verdictRevealed) 1f else 0f,
+                animationSpec = tween(260),
+                label = "verdict-alpha",
+            )
+
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -3349,7 +3433,14 @@ private fun PillCheckResultScreen(
                     .padding(top = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = verdictScale
+                        scaleY = verdictScale
+                        alpha = verdictAlpha
+                    },
+                ) {
                     Text(
                         text = headline,
                         style = MaterialTheme.typography.displaySmall,

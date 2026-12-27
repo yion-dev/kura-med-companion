@@ -2,9 +2,12 @@ package com.medassist.app.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -568,19 +571,25 @@ private fun OnboardingPreferencesStep(
                     onCheckedChange = onToggleVoiceEnabled,
                 )
 
-                if (voiceEnabled) {
-                    OnboardingPreferenceCard(
-                        title = strings.slowerClearerSpeech,
-                        subtitle = strings.slowerSpeechHint,
-                        checked = slowVoice,
-                        onCheckedChange = onToggleSlowVoice,
-                    )
-                    HairlinePillButton(
-                        text = strings.previewVoice,
-                        icon = AppIcons.Volume,
-                        onClick = onPreviewVoice,
-                        modifier = Modifier.align(Alignment.Start),
-                    )
+                AnimatedVisibility(
+                    visible = voiceEnabled,
+                    enter = fadeIn(tween(220)) + expandVertically(tween(240)),
+                    exit = fadeOut(tween(180)) + shrinkVertically(tween(200)),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        OnboardingPreferenceCard(
+                            title = strings.slowerClearerSpeech,
+                            subtitle = strings.slowerSpeechHint,
+                            checked = slowVoice,
+                            onCheckedChange = onToggleSlowVoice,
+                        )
+                        HairlinePillButton(
+                            text = strings.previewVoice,
+                            icon = AppIcons.Volume,
+                            onClick = onPreviewVoice,
+                            modifier = Modifier.align(Alignment.Start),
+                        )
+                    }
                 }
 
                 OnboardingPreferenceCard(
