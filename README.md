@@ -6,18 +6,18 @@ Built for the YAI "AI for Good" hackathon (University). Submission deadline: **S
 
 ## Download & Install (Android 8.0+)
 
-Prebuilt installable release packages are published on **[GitHub Releases (`v0.2.0`)](https://github.com/yion-dev/kura-med-companion/releases/latest)** — no build tools required:
+Prebuilt installable release packages are published on **[GitHub Releases (`v0.3.0`)](https://github.com/yion-dev/kura-med-companion/releases/latest)** — no build tools required:
 
 | Package | Best For | Direct Download |
 | :--- | :--- | :--- |
-| **`kura-v0.2.0-arm64-v8a.apk`** *(recommended)* | Most Android phones (64-bit ARM, Android 8.0+) | [Download `arm64-v8a` APK](https://github.com/yion-dev/kura-med-companion/releases/download/v0.2.0/kura-v0.2.0-arm64-v8a.apk) |
-| **`kura-v0.2.0-armeabi-v7a.apk`** | Older 32-bit ARM Android phones | [Download `armeabi-v7a` APK](https://github.com/yion-dev/kura-med-companion/releases/download/v0.2.0/kura-v0.2.0-armeabi-v7a.apk) |
-| **`kura-v0.2.0.aab`** | Android App Bundle (Play Store / `bundletool`) | [Download `.aab` Bundle](https://github.com/yion-dev/kura-med-companion/releases/download/v0.2.0/kura-v0.2.0.aab) |
-| **`kura-v0.2.0-onnx-models.zip`** | All 3 deployed ONNX models (`v6_dinob_kd` CNN + `EVA-02-Tiny 336px` ViT + `pill_segmenter_160`) + SEA drug catalog | [Download ONNX Models Zip](https://github.com/yion-dev/kura-med-companion/releases/download/v0.2.0/kura-v0.2.0-onnx-models.zip) |
-| **`kura-v0.2.0-pytorch-checkpoints.zip`** | Best `.pt` training checkpoints + benchmark histories | [Download PyTorch Checkpoints Zip](https://github.com/yion-dev/kura-med-companion/releases/download/v0.2.0/kura-v0.2.0-pytorch-checkpoints.zip) |
+| **`kura-v0.3.0-arm64-v8a.apk`** *(recommended)* | Most Android phones (64-bit ARM, Android 8.0+) | [Download `arm64-v8a` APK](https://github.com/yion-dev/kura-med-companion/releases/download/v0.3.0/kura-v0.3.0-arm64-v8a.apk) |
+| **`kura-v0.3.0-armeabi-v7a.apk`** | Older 32-bit ARM Android phones | [Download `armeabi-v7a` APK](https://github.com/yion-dev/kura-med-companion/releases/download/v0.3.0/kura-v0.3.0-armeabi-v7a.apk) |
+| **`kura-v0.3.0.aab`** | Android App Bundle (Play Store / `bundletool`) | [Download `.aab` Bundle](https://github.com/yion-dev/kura-med-companion/releases/download/v0.3.0/kura-v0.3.0.aab) |
+| **`kura-v0.3.0-onnx-models.zip`** | All 3 deployed ONNX models (`v6_dinob_kd` CNN + `DINOv2-Small 280px` INT8 ViT + `pill_segmenter_160`) + SEA drug catalog | [Download ONNX Models Zip](https://github.com/yion-dev/kura-med-companion/releases/download/v0.3.0/kura-v0.3.0-onnx-models.zip) |
+| **`kura-v0.3.0-pytorch-checkpoints.zip`** | Best `.pt` training checkpoints + benchmark histories | [Download PyTorch Checkpoints Zip](https://github.com/yion-dev/kura-med-companion/releases/download/v0.3.0/kura-v0.3.0-pytorch-checkpoints.zip) |
 
 **How to install on an Android phone:**
-1. Download **`kura-v0.2.0-arm64-v8a.apk`** from the link above on your Android device (or transfer via USB / `adb install`).
+1. Download **`kura-v0.3.0-arm64-v8a.apk`** from the link above on your Android device (or transfer via USB / `adb install`).
 2. Tap the downloaded `.apk` file. If prompted, allow **Install unknown apps** for your browser or Files app.
 3. Open **Kura**, grant **Camera** and **Notifications / Alarms** permissions, and start scanning — the app works **100% offline** (it declares no `INTERNET` permission).
 
@@ -63,12 +63,12 @@ Everything runs **100% on-device** with **zero `INTERNET` permission** and **`an
    - Exact Doze-safe `AlarmManager` routine reminders with CPU/screen `WakeLock`, full-screen lock-screen alarm UI (`AlarmRingingActivity.kt` + `MedicationAlarmService.kt`, looping `USAGE_ALARM` audio, vibration, TTS ducking, 10-min snooze, boot/timezone/package-replace rescheduling, and 10-second lock-screen test tool in Settings).
    - On-device Android `TextToSpeech` + optional 4-language UI (**English, 中文, Bahasa Melayu, தமிழ்**), Large/Extra-Large text scaling, **High-Contrast Dark**, and **Warm Paper Editorial Daylight Light** with organic ambient gradients (default remains Obsidian Dark + Standard text + English).
    - Full-screen **Emergency Medical ID Card** (88 inclusive allergies, 90 medical conditions, 1-tap caregiver dial, read aloud, Android Emergency Info clipboard shortcut & offline share).
-3. **Check the Pill (3-Model On-Device CNN + ViT Neural Vision Stack, `21.77 MB` ONNX total, `CURRENT_FEATURE_VERSION = 12`):**
+3. **Check the Pill (3-Model On-Device Flagship CNN + DINOv2-Small ViT Stack, `35.19 MB` ONNX total, `CURRENT_FEATURE_VERSION = 13`):**
    - **Stage 1 — Tiny Neural Pill Segmenter (`pill_segmenter_160.onnx`, `3.36 MB`, `2.3 ms` CPU):** Truncated MobileNetV3-Large FPN (`160×160`) trained on 14,036 pills composited onto bare palms (across skin tones), white-on-white counters, patterned cloth, and real CURE backgrounds (**`0.9792` IoU / `100.0%` pass@0.70** vs `0.4059` IoU heuristic Lab+Sobel, with seamless fallback).
-   - **Stage 2 — DINOv2-Base (`308px`, `90.47%` R@1 teacher)-Distilled CNN + ViT Shutter Ensemble (`18.41 MB` FP16-weights):**
+   - **Stage 2 — DINOv2-Base (`308px`, `90.47%` R@1 teacher)-Distilled Flagship CNN + ViT Shutter Ensemble (`31.83 MB`):**
      - **Live CameraX hover (`3.8 ms`):** Runs only fast DINOv2-Base-distilled `288×288` **MobileNetV3-Large (`pill_288_v6_dinob_kd`, `6.06 MB`, `960-d`, `ResidualGeM2d`)** against the primary `960-d` slice of enrolled embeddings (`85.09%` clean R@1 / `+0.0179` gap / `0.00%` wrong-pill rate across 600 raw CURE queries).
-     - **Final shutter & enrollment (`~284 ms` CPU bs4):** Runs 4-rotation TTA across **`pill_288_v6_dinob_kd` (`288px` CNN, `65%`) + DINOv2-Base-distilled `EVA-02-Tiny` ViT (`336px`, `12.35 MB`, `512-d`, `35%`, trained with Direct Feature Alignment + Relational KD)**, fused into one L2-normalized `1,472-d` vector, combined with **Gray-World illuminant-balanced** `4×6×6` CIE Lab color (`14%`), PCA shape (`8%`), `75/25` enrolled prototype centroid blending, and PCA-aligned `5×5` relief + OCR-confusion-aware `0/180/90/270°` imprint OCR (`+0.10` match / `-0.16` conflict, with strict dose-number protection).
-   - **Safety-First Open-Set Gating:** Classifies as **Match**, **Wrong Medicine**, **Not Sure**, or **No Match** using strict multi-pill margin and single-pill gates (`0.52` combined, `0.45` neural floor, `0.045` margin; `0.62` combined / `0.50` neural / `0.65` color for single-pill cabinets) — achieving **`95.83%` Top-1 / `73.50%` Auto-Match / `0.00%` wrong-pill rate (0/600) / `4.33%` unknown-impostor FA** on real uncropped CURE cabinets.
+     - **Final shutter & enrollment (`~331 ms` CPU bs4):** Applies **foreground-only Gray-World illuminant normalization** (preserving the exact neutral background), runs 4-rotation TTA across **`pill_288_v6_dinob_kd` (`288px` CNN, `40%`) + DINOv2-Base-distilled `DINOv2-Small` ViT (`280px`, `25.77 MB` INT8, `512-d`, `60%`, trained with Direct Feature Alignment + Relational KD + EMA + `XBM=4096`)**, fused into one L2-normalized `1,472-d` vector, combined with Gray-World `4×6×6` CIE Lab color (`14%`), PCA shape (`8%`), `75/25` enrolled prototype centroid blending, and PCA-aligned `5×5` relief + OCR-confusion-aware `0/180/90/270°` imprint OCR (`+0.10` match / `-0.16` conflict, with strict dose-number protection).
+   - **Safety-First Open-Set Gating:** Classifies as **Match**, **Wrong Medicine**, **Not Sure**, or **No Match** using strict multi-pill margin and single-pill gates (`0.55` combined, `0.48` neural floor, `0.07` margin; `0.62` combined / `0.50` neural / `0.65` color for single-pill cabinets) — achieving **`96.83%` Top-1 / `72.83%` Auto-Match / `0.00%` wrong-pill rate (0/600) / `3.67%` unknown-impostor FA** on real uncropped CURE cabinets.
 
 ## Verified Benchmark Highlights (Unseen Pill Classes)
 
@@ -77,11 +77,11 @@ Everything runs **100% on-device** with **zero `INTERNET` permission** and **`an
 | ImageNet MobileNetV3 Baseline | `52.36%` / `0.8412` | — | `53.45%` / `0.6949` | — |
 | `pill_288_v4` + Heuristic Lab+Sobel | `83.49%` / `0.9726` | `82.74%` / `0.9707` | `84.05%` / `0.9070` | `-0.0118` |
 | `65% v5_dinokd + 35% ConvNeXt v6` *(v0.1.0)* | `84.91%` / `0.9744` | `84.34%` / `0.9727` | `85.78%` / `0.9250` | `-0.0034` / `-0.0103` |
-| `pill_288_v6_dinob_kd` solo *(live hover, `3.8 ms`)* | `85.09%` / `0.9777` | `84.34%` / `0.9748` | `85.34%` / `0.9232` | **`+0.0179`** / **`+0.0064`** |
-| `55% v6_dinob_kd + 45% ConvNeXt v7` *(CNN+CNN ablation)* | `85.94%` / `0.9807` | `85.57%` / `0.9792` | `85.78%` / `0.9287` | `+0.0254` / `+0.0219` |
-| **`65% v6_dinob_kd + 35% EVA-02-Tiny 336px` (Deployed v0.2.0 CNN+ViT)** | **`86.04%` / `0.9783`** | **`85.38%` / `0.9759`** | **`88.36%` / `0.9390`** *(messy `86.21%`)* | **`+0.0194`** / **`+0.0138`** |
+| `pill_288_v6_dinob_kd` solo *(live hover, `3.8 ms`)* | `85.09%` / `0.9777` | `84.34%` / `0.9748` | `85.34%` / `0.9232` | `+0.0179` / `+0.0064` |
+| `65% v6_dinob_kd + 35% EVA-02-Tiny 336px` *(v0.2.0)* | `86.04%` / `0.9783` | `85.38%` / `0.9759` | `88.36%` / `0.9390` *(messy `86.21%`)* | `+0.0193` / `+0.0138` |
+| **`40% v6_dinob_kd + 60% DINOv2-Small 280px INT8` (Deployed v0.3.0)** | **`87.36%` / `0.9822`** | **`87.45%` / `0.9819`** | **`89.22%` / `0.9510`** *(messy **`89.22%` / `0.9512`**)* | **`+0.0511`** / **`+0.0468`** |
 
-Full benchmark tables (including paired 600-query real uncropped CURE cabinet tests where `v6 + EVA-02-Tiny` hit **`95.83%` Top-1, `73.50%` Auto-Match (`+7.00%` over `v6+cx7`), `0.00%` wrong-pill rate, and `4.33%` unknown-impostor FA**) and unit test coverage (`21` Python ML tests + `59` Android JVM tests) are documented in [`docs/test-results.md`](docs/test-results.md).
+Full benchmark tables (including paired 600-query real uncropped CURE cabinet tests where `v6 + DINOv2-Small INT8 + FG Gray-World` hit **`96.83%` Top-1, `72.83%` Auto-Match, `0.00%` wrong-pill rate, and `3.67%` unknown-impostor FA**, beating our `87.4M` teacher on unseen AUC!) and unit test coverage (`21` Python ML tests + `60` Android JVM tests) are documented in [`docs/test-results.md`](docs/test-results.md).
 
 ## Current Limitations & Next Validation Steps
 

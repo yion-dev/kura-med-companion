@@ -146,30 +146,31 @@ data class LivePillFrameAssessment(
  * 1. EXIF-aware downsampled Bitmap load
  * 2. Blur / brightness / glare quality check
  * 3. Tiny Neural Pill Segmenter (pill_segmenter_160.onnx) with CIE Lab + Sobel fallback
- * 4. Dual-model CNN + ViT neural embedding (65% DINOv2-Base-distilled MobileNetV3-Large v6 288px +
- *    35% EVA-02-Tiny ViT 336px, 1,472-d fused; 78% neural + 14% Gray-World shadow-resistant 4x6x6 CIE Lab
- *    color + 8% PCA shape + 75/25 enrolled prototype centroid + 5x5 relief imprint OCR)
+ * 4. Dual-model CNN + DINOv2-Small ViT neural embedding (40% DINOv2-Base-distilled MobileNetV3-Large v6 288px +
+ *    60% DINOv2-Small ViT 280px INT8, 1,472-d fused with foreground-only Gray-World color constancy;
+ *    78% neural + 14% Gray-World shadow-resistant 4x6x6 CIE Lab color + 8% PCA shape + 75/25 enrolled prototype
+ *    centroid + 5x5 relief imprint OCR)
  * 5. Top-2 view cosine matching with stricter single-pill gates & multi-pill margin safety rejection
  */
 object PillMatcher {
-    // Version 12: DINOv2-Base (308px, 90.47% R@1 teacher)-distilled CNN+ViT Shutter Ensemble:
-    // 65% MobileNetV3-Large v6_dinob_kd FP16-weights [288px, 6.06 MB, 3.8 ms hover] + 35% EVA-02-Tiny
-    // ViT dinob_kd FP16-weights [336px, 12.35 MB] -> 1,472-d fused embedding (Clean Unseen 86.04% R@1 /
-    // 0.9783 AUC / 88.36% CURE R@1 / +0.0194 zero-overlap gap; Messy Palm/Table 85.38% / 86.21% CURE;
-    // Exact-Android Real CURE 95.83% Top-1 / 73.50% Auto-Match / 0.00% wrong-pill / 4.33% UnkFA) +
-    // 3.36 MB Neural Pill Segmenter + Gray-World color constancy + 75/25 prototype + 5x5 relief OCR.
-    const val CURRENT_FEATURE_VERSION = 12
-    const val MATCH_THRESHOLD = 0.52f
+    // Version 13: DINOv2-Base (308px, 90.47% R@1 teacher)-distilled Flagship CNN+ViT Shutter Ensemble:
+    // 40% MobileNetV3-Large v6_dinob_kd FP16-weights [288px, 6.06 MB, 3.8 ms hover] + 60% DINOv2-Small
+    // ViT dinob_kd INT8 [280px, 25.77 MB, 314 ms bs4] -> 1,472-d fused embedding with foreground-only
+    // Gray-World illuminant normalization (Clean Unseen 87.36% R@1 / 0.9822 AUC / 89.22% CURE / +0.0511
+    // zero-overlap gap; Messy Palm/Table 87.45% / 0.9819 / 89.22% CURE / +0.0468 gap; Real Uncropped CURE
+    // 96.83% Top-1 / 72.83% Auto-Match / 0.00% wrong-pill / 3.67% UnkFA) + 3.36 MB Neural Pill Segmenter.
+    const val CURRENT_FEATURE_VERSION = 13
+    const val MATCH_THRESHOLD = 0.55f
     const val SINGLE_PILL_MATCH_THRESHOLD = 0.62f
     const val SINGLE_PILL_MIN_COLOR_SIM = 0.65f
-    const val MIN_MATCH_NEURAL_SIM = 0.45f
+    const val MIN_MATCH_NEURAL_SIM = 0.48f
     const val SINGLE_PILL_MIN_NEURAL_SIM = 0.50f
     const val MIN_MATCH_COLOR_SIM = 0.42f
     const val MIN_MATCH_SHAPE_SIM = 0.74f
     const val SHAPE_DAMPEN_START = 0.80f
     const val FALLBACK_THRESHOLD = 0.78f
     const val SINGLE_PILL_FALLBACK_THRESHOLD = 0.88f
-    const val MIN_MARGIN = 0.045f
+    const val MIN_MARGIN = 0.07f
 
     private const val CENTER_ROI_FRACTION = 0.68f
     // Shadow-resistant 4x6x6 CIE Lab histogram: coarser L (4 bins) tolerates room shadows while
@@ -867,7 +868,12 @@ object PillMatcher {
         val quality = assessQuality(if (roiCrop.cropped) centerRoi else bitmap)
 
         val (colorHist, radialProfile) = computeFeatures(crop)
-        val neural = OnnxPillEmbedder.embedRotationInvariant(context, crop.maskedBitmap)?.toList().orEmpty()
+        val balancedMasked = buildForegroundGrayWorldBitmap(crop)
+        val neural = try {
+            OnnxPillEmbedder.embedRotationInvariant(context, balancedMasked)?.toList().orEmpty()
+        } finally {
+            if (balancedMasked !== crop.maskedBitmap) balancedMasked.recycle()
+        }
         val imprint = extractImprintFromBitmap(
             croppedPill = crop.bitmap,
             aspectRatio = crop.aspectRatio,
@@ -1260,7 +1266,12 @@ object PillMatcher {
         val (qColor, qRadial) = computeFeatures(roiCrop)
         // Single fast pass during live CameraX hover (model is trained with +/-180 deg rotation
         // augmentation and live EMA fuses multiple frames); final shutter uses 4-rotation TTA.
-        val qNeural = OnnxPillEmbedder.embed(context, roiCrop.maskedBitmap) ?: FloatArray(0)
+        val balancedMasked = buildForegroundGrayWorldBitmap(roiCrop)
+        val qNeural = try {
+            OnnxPillEmbedder.embed(context, balancedMasked) ?: FloatArray(0)
+        } finally {
+            if (balancedMasked !== roiCrop.maskedBitmap) balancedMasked.recycle()
+        }
         return LiveFeatureAccumulator(
             neural = qNeural,
             color = qColor,
@@ -1436,7 +1447,7 @@ object PillMatcher {
         val liveWeight = 1f - shutterWeight
         val fusedNeural = if (shutterNeural.size == OnnxPillEmbedder.ENSEMBLE_DIM && liveBurst.neural.size == OnnxPillEmbedder.PRIMARY_DIM) {
             // Blend fast 960-d MobileNetV3 live EMA into the primary 960-d slice while preserving
-            // the 512-d EVA-02-Tiny ViT shutter slice at exact 65/35 CNN+ViT ensemble weighting.
+            // the 512-d DINOv2-Small ViT shutter slice at exact 40/60 CNN+ViT ensemble weighting.
             val pDim = OnnxPillEmbedder.PRIMARY_DIM
             val sDim = OnnxPillEmbedder.SECONDARY_DIM
             val shutterPrimary = l2Normalize(shutterNeural.copyOfRange(0, pDim))
@@ -1565,7 +1576,7 @@ object PillMatcher {
 
     /**
      * Computes cosine similarity between query and reference neural embeddings:
-     * - Full 1,472-d vs 1,472-d -> exact 0.65*cos(MobileNetV3 v6) + 0.35*cos(EVA-02-Tiny ViT) ensemble similarity.
+     * - Full 1,472-d vs 1,472-d -> exact 0.40*cos(MobileNetV3 v6) + 0.60*cos(DINOv2-Small ViT) ensemble similarity.
      * - Fast 960-d live hover vs 1,472-d enrolled ensemble -> L2-normalizes the primary 960-d slice
      *   so live CameraX hover stays ultra-fast (3.8 ms) with full MobileNetV3 v6 precision.
      */
@@ -1905,6 +1916,65 @@ object PillMatcher {
     }
 
     /**
+     * Gentle Gray-World illuminant gain estimator (clamped [0.80, 1.25], blended 60/40) to stabilize
+     * pill chromaticity between warm tungsten and cool LED home lighting.
+     */
+    internal fun computeGrayWorldGains(pixels: IntArray): Triple<Float, Float, Float> {
+        if (pixels.isEmpty()) return Triple(1f, 1f, 1f)
+        var sumR = 0.0
+        var sumG = 0.0
+        var sumB = 0.0
+        for (c in pixels) {
+            sumR += (c shr 16) and 0xFF
+            sumG += (c shr 8) and 0xFF
+            sumB += c and 0xFF
+        }
+        val invN = 1.0 / pixels.size
+        val meanR = (sumR * invN).toFloat()
+        val meanG = (sumG * invN).toFloat()
+        val meanB = (sumB * invN).toFloat()
+        val meanGray = (meanR + meanG + meanB) / 3f
+        if (meanGray < 10f) return Triple(1f, 1f, 1f)
+        val gainR = 0.40f + 0.60f * (meanGray / max(1f, meanR)).coerceIn(0.80f, 1.25f)
+        val gainG = 0.40f + 0.60f * (meanGray / max(1f, meanG)).coerceIn(0.80f, 1.25f)
+        val gainB = 0.40f + 0.60f * (meanGray / max(1f, meanB)).coerceIn(0.80f, 1.25f)
+        return Triple(gainR, gainG, gainB)
+    }
+
+    /**
+     * Applies unmasked Gray-World illuminant gains strictly to foreground pill pixels of [crop.maskedBitmap],
+     * preserving the exact ImageNet-mean neutral background (124, 116, 104) for ONNX neural embeddings.
+     */
+    private fun buildForegroundGrayWorldBitmap(crop: PillCropResult): Bitmap {
+        val sampleSize = 64
+        val small = Bitmap.createScaledBitmap(crop.bitmap, sampleSize, sampleSize, true)
+        val samplePixels = IntArray(sampleSize * sampleSize)
+        small.getPixels(samplePixels, 0, sampleSize, 0, 0, sampleSize, sampleSize)
+        if (small !== crop.bitmap) small.recycle()
+
+        val (gainR, gainG, gainB) = computeGrayWorldGains(samplePixels)
+        if (abs(gainR - 1f) < 0.005f && abs(gainG - 1f) < 0.005f && abs(gainB - 1f) < 0.005f) {
+            return crop.maskedBitmap
+        }
+        val src = crop.maskedBitmap
+        val w = src.width
+        val h = src.height
+        val pixels = IntArray(w * h)
+        src.getPixels(pixels, 0, w, 0, 0, w, h)
+        for (i in pixels.indices) {
+            val c = pixels[i]
+            if (c == NEUTRAL_BG_COLOR) continue
+            val r = (((c shr 16) and 0xFF) * gainR).roundToInt().coerceIn(0, 255)
+            val g = (((c shr 8) and 0xFF) * gainG).roundToInt().coerceIn(0, 255)
+            val b = ((c and 0xFF) * gainB).roundToInt().coerceIn(0, 255)
+            pixels[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        }
+        return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
+            setPixels(pixels, 0, w, 0, 0, w, h)
+        }
+    }
+
+    /**
      * Soft trilinear-interpolated 4x6x6 CIE Lab color histogram + radial Lab profile.
      * Uses coarser L (4 bins) to tolerate room shadows while keeping 6x6 chromaticity sharp,
      * sampling strictly foreground pill pixels when a pill mask was found.
@@ -1934,24 +2004,7 @@ object PillMatcher {
         val tmpA = FloatArray(1)
         val tmpB = FloatArray(1)
 
-        // Gentle Gray-World illuminant color constancy across the cropped frame (clamped [0.80, 1.25],
-        // blended 60/40) to stabilize Lab chromaticity between warm tungsten & cool LED room lighting.
-        var sumR = 0.0
-        var sumG = 0.0
-        var sumB = 0.0
-        for (c in pixels) {
-            sumR += (c shr 16) and 0xFF
-            sumG += (c shr 8) and 0xFF
-            sumB += c and 0xFF
-        }
-        val invN = 1.0 / max(1, pixels.size)
-        val meanR = (sumR * invN).toFloat()
-        val meanG = (sumG * invN).toFloat()
-        val meanB = (sumB * invN).toFloat()
-        val meanGray = (meanR + meanG + meanB) / 3f
-        val gainR = if (meanGray >= 10f) 0.40f + 0.60f * (meanGray / max(1f, meanR)).coerceIn(0.80f, 1.25f) else 1f
-        val gainG = if (meanGray >= 10f) 0.40f + 0.60f * (meanGray / max(1f, meanG)).coerceIn(0.80f, 1.25f) else 1f
-        val gainB = if (meanGray >= 10f) 0.40f + 0.60f * (meanGray / max(1f, meanB)).coerceIn(0.80f, 1.25f) else 1f
+        val (gainR, gainG, gainB) = computeGrayWorldGains(pixels)
 
         for (y in 0 until size) {
             val dy = y - cy

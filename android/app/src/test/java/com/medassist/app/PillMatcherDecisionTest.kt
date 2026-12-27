@@ -431,4 +431,27 @@ class PillMatcherDecisionTest {
         assertTrue(summary.backCaptured)
         assertEquals("M500", summary.detectedImprint)
     }
+
+    @Test
+    fun grayWorldGainsGentlyCorrectWarmCastAndKeepNeutralOrDarkStable() {
+        // Warm tungsten cast (high R, lower B): should damp R (<1) and lift B (>1) within [0.88, 1.15].
+        val warmPixel = (0xFF shl 24) or (210 shl 16) or (170 shl 8) or 110
+        val (gR, gG, gB) = PillMatcher.computeGrayWorldGains(IntArray(16) { warmPixel })
+        assertTrue("Expected R damped under warm cast, got $gR", gR in 0.85f..0.96f)
+        assertTrue("Expected B lifted under warm cast, got $gB", gB in 1.05f..1.16f)
+        assertTrue("Expected G near neutral, got $gG", gG in 0.94f..1.06f)
+
+        // Neutral gray stays 1.0; very dark frame (<10) stays 1.0.
+        val neutralPixel = (0xFF shl 24) or (140 shl 16) or (140 shl 8) or 140
+        val (nR, nG, nB) = PillMatcher.computeGrayWorldGains(IntArray(8) { neutralPixel })
+        assertEquals(1f, nR, 1e-4f)
+        assertEquals(1f, nG, 1e-4f)
+        assertEquals(1f, nB, 1e-4f)
+
+        val darkPixel = (0xFF shl 24) or (4 shl 16) or (3 shl 8) or 2
+        val (dR, dG, dB) = PillMatcher.computeGrayWorldGains(IntArray(8) { darkPixel })
+        assertEquals(1f, dR, 1e-4f)
+        assertEquals(1f, dG, 1e-4f)
+        assertEquals(1f, dB, 1e-4f)
+    }
 }

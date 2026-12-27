@@ -20,7 +20,7 @@ class DualModelEnsembleTest {
     }
 
     @Test
-    fun fused1472DotProductMatchesExact65_35EnsembleCosine() {
+    fun fused1472DotProductMatchesExact40_60EnsembleCosine() {
         val p1 = unitVec(OnnxPillEmbedder.PRIMARY_DIM, 0, 1f)
         val p2 = unitVec(OnnxPillEmbedder.PRIMARY_DIM, 0, 0.8f, 1, 0.6f) // cos(p1, p2) = 0.80
         val s1 = unitVec(OnnxPillEmbedder.SECONDARY_DIM, 0, 1f)

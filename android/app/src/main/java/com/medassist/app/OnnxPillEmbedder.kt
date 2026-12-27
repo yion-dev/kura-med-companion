@@ -12,30 +12,31 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
- * On-device dual-model CNN + ViT pill embedder powered by ONNX Runtime:
+ * On-device dual-model CNN + DINOv2-Small ViT pill embedder powered by ONNX Runtime:
  * - Primary (fast live hover + shutter): DINOv2-Base (308px)-distilled MobileNetV3-Large v6
- *   FP16-weights (960-d, 288px, 6.06 MB, ~3.8 ms bs1 / 17.4 ms bs4)
- * - Secondary (shutter & enrollment ensemble): DINOv2-Base (308px)-distilled EVA-02-Tiny ViT
- *   FP16-weights (512-d, 336px, 12.35 MB, ~267 ms bs4) trained with Direct Feature Alignment + Relational KD
+ *   FP16-weights (960-d, 288px, 6.06 MB, ~3.8 ms bs1 / 17.3 ms bs4)
+ * - Secondary (shutter & enrollment ensemble): DINOv2-Base (308px)-distilled DINOv2-Small ViT
+ *   INT8-quantized (512-d, 280px, 25.77 MB, ~314 ms bs4) trained with Direct Feature Alignment +
+ *   Relational KD + EMA + XBM=4096
  *
  * Live CameraX hover runs ONLY the fast 960-d MobileNetV3 v6 pass (~3.8 ms).
- * Final shutter verification & pill enrollment run 4-rotation TTA on both models (288px CNN + 336px ViT)
+ * Final shutter verification & pill enrollment run 4-rotation TTA on both models (288px CNN + 280px DINOv2-Small)
  * and fuse them into one 1,472-d L2-normalized vector:
- *   E = [sqrt(0.65) * v6_960, sqrt(0.35) * eva02_512]
- * whose dot product equals 0.65 * cos(v6) + 0.35 * cos(eva02) with zero schema changes.
+ *   E = [sqrt(0.40) * v6_960, sqrt(0.60) * dinov2_vits14_512]
+ * whose dot product equals 0.40 * cos(v6) + 0.60 * cos(dinov2_vits14) with zero schema changes.
  */
 object OnnxPillEmbedder {
     private const val TAG = "OnnxPillEmbedder"
     private const val MODEL_ASSET = "mobilenet_v3_large_embedder.onnx"
-    private const val SECONDARY_MODEL_ASSET = "eva02_tiny_336_embedder.onnx"
+    private const val SECONDARY_MODEL_ASSET = "dinov2_vits14_280_embedder.onnx"
     private const val INPUT_NAME = "image"
     private const val DEFAULT_INPUT_SIZE = 224
 
     const val PRIMARY_DIM = 960
     const val SECONDARY_DIM = 512
     const val ENSEMBLE_DIM = PRIMARY_DIM + SECONDARY_DIM
-    const val PRIMARY_WEIGHT = 0.65f
-    const val SECONDARY_WEIGHT = 0.35f
+    const val PRIMARY_WEIGHT = 0.40f
+    const val SECONDARY_WEIGHT = 0.60f
     private val PRIMARY_SCALE = sqrt(PRIMARY_WEIGHT.toDouble()).toFloat()
     private val SECONDARY_SCALE = sqrt(SECONDARY_WEIGHT.toDouble()).toFloat()
 
@@ -129,7 +130,7 @@ object OnnxPillEmbedder {
             env = ortEnv
             session = ortSession
 
-            // Optional secondary EVA-02-Tiny 336px ViT FP16-weights session for CNN+ViT shutter ensemble.
+            // Optional secondary DINOv2-Small 280px INT8 ViT session for CNN+ViT shutter ensemble.
             runCatching {
                 val secBytes = context.applicationContext.assets.open(SECONDARY_MODEL_ASSET).use { it.readBytes() }
                 val secOpts = OrtSession.SessionOptions().apply {
@@ -183,8 +184,8 @@ object OnnxPillEmbedder {
     /**
      * Compute a rotation-invariant L2-normalized embedding across 0, 90, 180, and 270 degree
      * rotations without allocating rotated bitmaps. Runs MobileNetV3 v6 (960-d, 288px) and optional
-     * EVA-02-Tiny ViT (512-d, 336px) to emit a single 1,472-d fused CNN+ViT ensemble embedding
-     * (0.65 * v6 + 0.35 * EVA-02) when both models are loaded.
+     * DINOv2-Small ViT (512-d, 280px INT8) to emit a single 1,472-d fused CNN+ViT ensemble embedding
+     * (0.40 * v6 + 0.60 * DINOv2-Small) when both models are loaded.
      */
     fun embedRotationInvariant(context: Context, croppedBitmap: Bitmap): FloatArray? {
         val (ortEnv, ortSession) = ensureSession(context) ?: return null
@@ -247,8 +248,8 @@ object OnnxPillEmbedder {
     }
 
     /**
-     * Fuses an L2-normalized primary (960-d MobileNetV3 CNN) and secondary (512-d EVA-02-Tiny ViT)
-     * embedding into one L2-normalized 1,472-d vector whose dot product equals 0.65*cos(v6) + 0.35*cos(eva02).
+     * Fuses an L2-normalized primary (960-d MobileNetV3 CNN) and secondary (512-d DINOv2-Small ViT)
+     * embedding into one L2-normalized 1,472-d vector whose dot product equals 0.40*cos(v6) + 0.60*cos(dinov2s).
      */
     internal fun fuseEnsembleEmbeddings(primary: FloatArray, secondary: FloatArray): FloatArray {
         val pNorm = l2Normalize(primary.copyOf())

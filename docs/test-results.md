@@ -21,7 +21,9 @@
 | `ConvNeXt-Femto v7_dinob_kd` (**DINOv2-Base-distilled**, Multi-Scale FP16-wt) | `84.53%` / `0.9764` | `84.78%` / `0.9856` | `83.62%` / `0.9124` | `83.40%` / `0.9753` | `+0.0043` | `10.26 MB` · `16.0 / 98.5 ms` |
 | `EVA-02-Tiny 336px` (**DINOv2-Base Feature+Rel KD**, ViT FP16-wt) | `82.17%` / `0.9677` | `81.64%` / `0.9840` | `84.05%` / `0.9306` | `81.60%` / `0.9653` | `-0.0307` | `12.35 MB` · `267 ms` bs4 |
 | `55% v6_dinob_kd + 45% ConvNeXt v7_dinob_kd` *(CNN+CNN ablation)* | `85.94%` / `0.9807` | `85.99%` / `0.9896` | `85.78%` / `0.9287` | `85.57%` / `0.9792` *(CURE `84.05%`/`0.9255`)* | `+0.0254` *(messy `+0.0219`)* | `16.32 MB` · `3.8 ms` hover / `~117 ms` shutter |
-| **`65% v6_dinob_kd + 35% EVA-02-Tiny 336px` (Deployed v0.2.0 CNN+ViT)** | **`86.04%` / `0.9783`** | **`85.39%` / `0.9895`** | **`88.36%` / `0.9390`** | **`85.38%` / `0.9759`** *(CURE **`86.21%`/`0.9328`**)* | **`+0.0194`** *(messy **`+0.0138`**)* | **`18.41 MB`** · **`3.8 ms`** hover / `~284 ms` shutter |
+| `65% v6_dinob_kd + 35% EVA-02-Tiny 336px` *(v0.2.0 CNN+ViT)* | `86.04%` / `0.9783` | `85.39%` / `0.9895` | `88.36%` / `0.9390` | `85.38%` / `0.9759` *(CURE `86.21%`/`0.9328`)* | `+0.0193` *(messy `+0.0138`)* | `18.41 MB` · `3.8 ms` hover / `~284 ms` shutter |
+| `DINOv2-Small 280px` (**DINOv2-Base Feature+Rel KD**, EMA + `XBM=4096`) | `86.98%` / `0.9800` | `86.47%` / `0.9893` | `89.22%` / `0.9505` | `86.60%` / `0.9801` *(CURE `88.79%`/`0.9512`)* | `+0.0393` *(messy `+0.0315`)* | `25.77 MB` (INT8) · `314 ms` bs4 |
+| **`40% v6_dinob_kd + 60% DINOv2-Small 280px INT8` (Deployed v0.3.0)** | **`87.36%` / `0.9822`** | **`86.84%` / `0.9909`** | **`89.22%` / `0.9510`** | **`87.45%` / `0.9819`** *(CURE **`89.22%`/`0.9512`**)* | **`+0.0511`** *(messy **`+0.0468`**)* | **`31.83 MB`** · **`3.8 ms`** hover / `~331 ms` shutter |
 
 ### 1B. Tiny Neural Pill Segmenter (`pill_segmenter_160.onnx`) vs. Heuristic Lab+Sobel Cropper
 
@@ -44,11 +46,13 @@
 | `v5 + cx6 (65/35)` vs `v6 + cx7 (55/45)` *(paired seed B, pre-v12 scorer)* | `600` / `300` | `92.17%` → `93.00%` | `66.83%` → `70.00%` | `0.67%` | `5.00%` → `4.67%` |
 | `v6 + cx7 (55/45)` *(exact Android v12 scorer: Gray-World + Proto + `78/14/08`, `th=0.54`)* | `600` / `300` | `95.00%` | `66.50%` | `0.83%` | `4.00%` |
 | `v6 + EVA-02-Tiny 336px (65/35)` *(exact Android v12 scorer, `th=0.54`)* | `600` / `300` | **`95.83%`** | **`71.50%`** | **`0.00%`** | `4.67%` |
-| **`v6 + EVA-02-Tiny 336px (65/35)` (Deployed v0.2.0, `th=0.52 / n=0.45 / m=0.045`)** | `600` / `300` | **`95.83%`** | **`73.50%` (+7.00%)** | **`0.00%` (0/600)** | **`4.33%`** |
+| `v6 + EVA-02-Tiny 336px (65/35)` *(v0.2.0, `th=0.52 / n=0.45 / m=0.045`)* | `600` / `300` | `95.83%` | `73.50%` | `0.00%` (0/600) | `4.33%` |
+| `v6 + DINOv2-Small 280px INT8 (50/50 raw)` *(`th=0.54 / n=0.48 / m=0.05`)* | `600` / `300` | `94.83%` | `71.67%` | `0.00%` (0/600) | **`2.33%`** |
+| **`v6 + DINOv2-Small 280px INT8 (40/60 + FG Gray-World)` (Deployed v0.3.0, `th=0.55 / n=0.48 / m=0.07`)** | `600` / `300` | **`96.83%`** | **`72.83%`** | **`0.00%` (0/600)** | **`3.67%`** |
 
 ### 1D. Automated Unit Test Suites
 - **Python ML pipeline (`ml/tests/test_pipeline.py`):** `21 / 21` passing (`make ml-test`).
-- **Android JVM unit tests (`testDebugUnitTest`):** `8 / 8` test suites (`59` tests) passing (`LabelParserTest`, `BlisterPackAndBarcodeTest` incl. English/Chinese/Malay/Thai & GS1 DataMatrix expiry/lot parsing, `SeaDrugCatalogTest` covering 7,448 drugs & WHO ATC/G6PD checks, `PillMatcherDecisionTest` incl. debossed OCR-confusion matching with dose-number protection & guided enrollment duplicate-angle coaching, `OnnxPillSegmenterLogicTest` incl. PCA OCR derotation, `DualModelEnsembleTest`, `DoseHistoryGroupingTest`, `AccessibilityAndLocalizationTest` incl. 4-language guided enrollment prompts).
+- **Android JVM unit tests (`testDebugUnitTest`):** `8 / 8` test suites (`60` tests) passing (`LabelParserTest`, `BlisterPackAndBarcodeTest` incl. English/Chinese/Malay/Thai & GS1 DataMatrix expiry/lot parsing, `SeaDrugCatalogTest` covering 7,448 drugs & WHO ATC/G6PD checks, `PillMatcherDecisionTest` incl. debossed OCR-confusion matching with dose-number protection, guided enrollment duplicate-angle coaching & Gray-World color constancy, `OnnxPillSegmenterLogicTest` incl. PCA OCR derotation, `DualModelEnsembleTest`, `DoseHistoryGroupingTest`, `AccessibilityAndLocalizationTest` incl. 4-language guided enrollment prompts).
 
 ---
 
