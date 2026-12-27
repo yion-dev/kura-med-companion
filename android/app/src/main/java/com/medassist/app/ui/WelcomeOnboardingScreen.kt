@@ -63,22 +63,28 @@ import com.medassist.app.ui.theme.MedAssistThemeTokens
 private val ONBOARDING_BLOOD_TYPES = listOf("O+", "O-", "A+", "A-", "B+", "B-", "AB+", "AB-", "Unknown")
 
 /**
- * Editorial Welcome + 3-step minimalist onboarding flow for Kura,
- * inspired by dark macro botanical luxury photography and pure-obsidian typography.
+ * Editorial Welcome + 4-step minimalist onboarding flow for Kura:
+ * 1) Name, 2) Language & Display, 3) Alerts & Voice Preferences, 4) Optional Medical ID.
  */
 @Composable
 fun WelcomeOnboardingFlow(
     initialProfile: UserProfile,
+    initialRemindersEnabled: Boolean = true,
+    initialAlarmStyleEnabled: Boolean = true,
     onPreviewVoice: (UserProfile) -> Unit,
     onProfilePreviewChange: (UserProfile) -> Unit = {},
-    onComplete: (UserProfile) -> Unit,
+    onComplete: (UserProfile, Boolean, Boolean) -> Unit,
 ) {
     var step by rememberSaveable { mutableIntStateOf(0) }
     var name by rememberSaveable { mutableStateOf(initialProfile.name) }
     var languageCode by rememberSaveable { mutableStateOf(initialProfile.language.code) }
+    var voiceEnabled by rememberSaveable { mutableStateOf(initialProfile.voiceEnabled) }
     var slowVoice by rememberSaveable { mutableStateOf(initialProfile.slowVoice) }
     var displayModeCode by rememberSaveable { mutableStateOf(initialProfile.displayMode.code) }
     var textSizeCode by rememberSaveable { mutableStateOf(initialProfile.textSize.code) }
+    var chineseOcrEnabled by rememberSaveable { mutableStateOf(initialProfile.chineseOcrEnabled) }
+    var remindersEnabled by rememberSaveable { mutableStateOf(initialRemindersEnabled) }
+    var alarmStyleEnabled by rememberSaveable { mutableStateOf(initialAlarmStyleEnabled) }
     var age by rememberSaveable { mutableStateOf(initialProfile.age) }
     var bloodType by rememberSaveable { mutableStateOf(initialProfile.bloodType) }
     var caregiverName by rememberSaveable { mutableStateOf(initialProfile.caregiverName) }
@@ -90,9 +96,11 @@ fun WelcomeOnboardingFlow(
             name = name.trim(),
             language = chosenLang,
             uiLanguage = chosenLang,
+            voiceEnabled = voiceEnabled,
             slowVoice = slowVoice,
             displayMode = AppDisplayMode.fromCode(displayModeCode),
             textSize = TextSizeScale.fromCode(textSizeCode),
+            chineseOcrEnabled = chineseOcrEnabled,
             age = age.trim(),
             bloodType = bloodType.trim(),
             caregiverName = caregiverName.trim(),
@@ -114,7 +122,7 @@ fun WelcomeOnboardingFlow(
         when (activeStep) {
             0 -> WelcomeHeroScreen(
                 onGetStarted = { step = 1 },
-                onQuickStart = { onComplete(currentDraftProfile()) },
+                onQuickStart = { onComplete(currentDraftProfile(), remindersEnabled, alarmStyleEnabled) },
             )
             1 -> OnboardingNameStep(
                 name = name,
@@ -124,20 +132,18 @@ fun WelcomeOnboardingFlow(
             )
             2 -> OnboardingVoiceStep(
                 selectedLanguage = AppLanguage.fromCode(languageCode),
-                slowVoice = slowVoice,
                 selectedDisplayMode = AppDisplayMode.fromCode(displayModeCode),
                 selectedTextSize = TextSizeScale.fromCode(textSizeCode),
                 onSelectLanguage = { lang ->
                     languageCode = lang.code
-                    val updated = currentDraftProfile().copy(language = lang, uiLanguage = lang)
+                    if (lang == AppLanguage.MANDARIN) chineseOcrEnabled = true
+                    val updated = currentDraftProfile().copy(
+                        language = lang,
+                        uiLanguage = lang,
+                        chineseOcrEnabled = chineseOcrEnabled,
+                    )
                     onProfilePreviewChange(updated)
-                    onPreviewVoice(updated)
-                },
-                onToggleSlowVoice = { slow ->
-                    slowVoice = slow
-                    val updated = currentDraftProfile().copy(slowVoice = slow)
-                    onProfilePreviewChange(updated)
-                    onPreviewVoice(updated)
+                    if (voiceEnabled) onPreviewVoice(updated)
                 },
                 onSelectDisplayMode = { mode ->
                     displayModeCode = mode.code
@@ -147,9 +153,42 @@ fun WelcomeOnboardingFlow(
                     textSizeCode = scale.code
                     onProfilePreviewChange(currentDraftProfile().copy(textSize = scale))
                 },
-                onPreviewVoice = { onPreviewVoice(currentDraftProfile()) },
                 onBack = { step = 1 },
                 onContinue = { step = 3 },
+            )
+            3 -> OnboardingPreferencesStep(
+                voiceEnabled = voiceEnabled,
+                slowVoice = slowVoice,
+                remindersEnabled = remindersEnabled,
+                alarmStyleEnabled = alarmStyleEnabled,
+                chineseOcrEnabled = chineseOcrEnabled,
+                onToggleVoiceEnabled = { enabled ->
+                    voiceEnabled = enabled
+                    val updated = currentDraftProfile().copy(voiceEnabled = enabled)
+                    onProfilePreviewChange(updated)
+                    if (enabled) onPreviewVoice(updated)
+                },
+                onToggleSlowVoice = { slow ->
+                    slowVoice = slow
+                    val updated = currentDraftProfile().copy(slowVoice = slow)
+                    onProfilePreviewChange(updated)
+                    if (voiceEnabled) onPreviewVoice(updated)
+                },
+                onPreviewVoice = { onPreviewVoice(currentDraftProfile()) },
+                onToggleReminders = { enabled ->
+                    remindersEnabled = enabled
+                    if (!enabled) alarmStyleEnabled = false
+                },
+                onToggleAlarmStyle = { enabled ->
+                    alarmStyleEnabled = enabled
+                    if (enabled) remindersEnabled = true
+                },
+                onToggleChineseOcr = { enabled ->
+                    chineseOcrEnabled = enabled
+                    onProfilePreviewChange(currentDraftProfile().copy(chineseOcrEnabled = enabled))
+                },
+                onBack = { step = 2 },
+                onContinue = { step = 4 },
             )
             else -> OnboardingHealthStep(
                 age = age,
@@ -160,9 +199,9 @@ fun WelcomeOnboardingFlow(
                 onBloodTypeChange = { bloodType = it },
                 onCaregiverNameChange = { caregiverName = it },
                 onCaregiverPhoneChange = { caregiverPhone = it },
-                onBack = { step = 2 },
-                onFinish = { onComplete(currentDraftProfile()) },
-                onSkip = { onComplete(currentDraftProfile()) },
+                onBack = { step = 3 },
+                onFinish = { onComplete(currentDraftProfile(), remindersEnabled, alarmStyleEnabled) },
+                onSkip = { onComplete(currentDraftProfile(), remindersEnabled, alarmStyleEnabled) },
             )
         }
     }
@@ -306,7 +345,7 @@ private fun OnboardingNameStep(
                 .navigationBarsPadding()
                 .padding(horizontal = 24.dp, vertical = 12.dp),
         ) {
-            OnboardingStepTopBar(stepLabel = "1 OF 3", onBack = onBack)
+            OnboardingStepTopBar(stepLabel = "1 OF 4", onBack = onBack)
 
             Spacer(Modifier.height(34.dp))
 
@@ -351,14 +390,11 @@ private fun OnboardingNameStep(
 @Composable
 private fun OnboardingVoiceStep(
     selectedLanguage: AppLanguage,
-    slowVoice: Boolean,
     selectedDisplayMode: AppDisplayMode,
     selectedTextSize: TextSizeScale,
     onSelectLanguage: (AppLanguage) -> Unit,
-    onToggleSlowVoice: (Boolean) -> Unit,
     onSelectDisplayMode: (AppDisplayMode) -> Unit,
     onSelectTextSize: (TextSizeScale) -> Unit,
-    onPreviewVoice: () -> Unit,
     onBack: () -> Unit,
     onContinue: () -> Unit,
 ) {
@@ -383,7 +419,7 @@ private fun OnboardingVoiceStep(
                 .navigationBarsPadding()
                 .padding(horizontal = 24.dp, vertical = 12.dp),
         ) {
-            OnboardingStepTopBar(stepLabel = "2 OF 3", onBack = onBack)
+            OnboardingStepTopBar(stepLabel = "2 OF 4", onBack = onBack)
 
             Column(
                 modifier = Modifier
@@ -403,7 +439,7 @@ private fun OnboardingVoiceStep(
                         modifier = Modifier.semantics { heading() },
                     )
                     Text(
-                        text = "Kura speaks your reminders and pill checks aloud — completely offline.",
+                        text = "Pick your preferred language, screen contrast, and text size — preview updates live.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = tokens.textSecondary,
                     )
@@ -424,42 +460,6 @@ private fun OnboardingVoiceStep(
                         },
                     )
                 }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(
-                            text = strings.slowerClearerSpeech,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = tokens.textPrimary,
-                        )
-                        Text(
-                            text = strings.slowerSpeechHint,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = tokens.textMuted,
-                        )
-                    }
-                    Switch(
-                        checked = slowVoice,
-                        onCheckedChange = onToggleSlowVoice,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = tokens.pillWhiteFg,
-                            checkedTrackColor = tokens.pillWhiteBg,
-                            uncheckedThumbColor = tokens.textSecondary,
-                            uncheckedTrackColor = tokens.subtleFill,
-                        ),
-                    )
-                }
-
-                HairlinePillButton(
-                    text = strings.previewVoice,
-                    icon = AppIcons.Volume,
-                    onClick = onPreviewVoice,
-                    modifier = Modifier.align(Alignment.Start),
-                )
 
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
@@ -507,6 +507,169 @@ private fun OnboardingVoiceStep(
 }
 
 @Composable
+private fun OnboardingPreferencesStep(
+    voiceEnabled: Boolean,
+    slowVoice: Boolean,
+    remindersEnabled: Boolean,
+    alarmStyleEnabled: Boolean,
+    chineseOcrEnabled: Boolean,
+    onToggleVoiceEnabled: (Boolean) -> Unit,
+    onToggleSlowVoice: (Boolean) -> Unit,
+    onPreviewVoice: () -> Unit,
+    onToggleReminders: (Boolean) -> Unit,
+    onToggleAlarmStyle: (Boolean) -> Unit,
+    onToggleChineseOcr: (Boolean) -> Unit,
+    onBack: () -> Unit,
+    onContinue: () -> Unit,
+) {
+    val tokens = MedAssistThemeTokens.colors
+    val strings = MedAssistStrings.current
+
+    Box(modifier = Modifier.fillMaxSize().background(tokens.canvas)) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp, vertical = 12.dp),
+        ) {
+            OnboardingStepTopBar(stepLabel = "3 OF 4", onBack = onBack)
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(top = 20.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = strings.alertsAndVoiceTitle,
+                        style = MaterialTheme.typography.displaySmall.copy(
+                            fontSize = 28.sp,
+                            fontWeight = FontWeight.Normal,
+                        ),
+                        color = tokens.textPrimary,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Text(
+                        text = strings.alertsAndVoiceSubtitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = tokens.textSecondary,
+                    )
+                }
+
+                Spacer(Modifier.height(4.dp))
+
+                OnboardingPreferenceCard(
+                    title = strings.voiceGuidanceTitle,
+                    subtitle = strings.voiceGuidanceHint,
+                    checked = voiceEnabled,
+                    onCheckedChange = onToggleVoiceEnabled,
+                )
+
+                if (voiceEnabled) {
+                    OnboardingPreferenceCard(
+                        title = strings.slowerClearerSpeech,
+                        subtitle = strings.slowerSpeechHint,
+                        checked = slowVoice,
+                        onCheckedChange = onToggleSlowVoice,
+                    )
+                    HairlinePillButton(
+                        text = strings.previewVoice,
+                        icon = AppIcons.Volume,
+                        onClick = onPreviewVoice,
+                        modifier = Modifier.align(Alignment.Start),
+                    )
+                }
+
+                OnboardingPreferenceCard(
+                    title = strings.remindersNotifTitle,
+                    subtitle = strings.remindersNotifHint,
+                    checked = remindersEnabled,
+                    onCheckedChange = onToggleReminders,
+                )
+
+                OnboardingPreferenceCard(
+                    title = strings.fullScreenAlarmTitle,
+                    subtitle = strings.fullScreenAlarmHint,
+                    checked = alarmStyleEnabled && remindersEnabled,
+                    enabled = remindersEnabled,
+                    onCheckedChange = onToggleAlarmStyle,
+                )
+
+                OnboardingPreferenceCard(
+                    title = strings.chineseOcrTitle,
+                    subtitle = strings.chineseOcrSubtitle,
+                    checked = chineseOcrEnabled,
+                    onCheckedChange = onToggleChineseOcr,
+                )
+            }
+
+            PrimaryWhitePillButton(
+                text = strings.continueBtn,
+                onClick = onContinue,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun OnboardingPreferenceCard(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    enabled: Boolean = true,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val tokens = MedAssistThemeTokens.colors
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = tokens.surfaceCard,
+        border = BorderStroke(
+            1.dp,
+            if (checked && enabled) tokens.accentSage.copy(alpha = 0.42f) else tokens.hairline,
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (enabled) tokens.textPrimary else tokens.textMuted,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                    color = tokens.textMuted,
+                )
+            }
+            Switch(
+                checked = checked,
+                enabled = enabled,
+                onCheckedChange = onCheckedChange,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = tokens.pillWhiteFg,
+                    checkedTrackColor = tokens.pillWhiteBg,
+                    uncheckedThumbColor = tokens.textSecondary,
+                    uncheckedTrackColor = tokens.subtleFill,
+                ),
+            )
+        }
+    }
+}
+
+@Composable
 private fun OnboardingHealthStep(
     age: String,
     bloodType: String,
@@ -530,7 +693,7 @@ private fun OnboardingHealthStep(
                 .navigationBarsPadding()
                 .padding(horizontal = 24.dp, vertical = 12.dp),
         ) {
-            OnboardingStepTopBar(stepLabel = "3 OF 3", onBack = onBack)
+            OnboardingStepTopBar(stepLabel = "4 OF 4", onBack = onBack)
 
             Column(
                 modifier = Modifier

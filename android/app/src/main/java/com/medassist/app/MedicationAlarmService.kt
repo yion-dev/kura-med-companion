@@ -229,6 +229,7 @@ class MedicationAlarmService : Service() {
 
     private fun speakAlarmCue() {
         val profile = AppStore.loadProfile(this)
+        if (!profile.voiceEnabled) return
         val spoken = "$currentTitle. $currentBody"
         val restoreVolumeRunnable = Runnable {
             try {

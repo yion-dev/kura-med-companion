@@ -16,6 +16,7 @@ class AccessibilityAndLocalizationTest {
         assertEquals(TextSizeScale.STANDARD, profile.textSize)
         assertEquals(1.0f, profile.textSize.scale, 1e-4f)
         assertEquals(AppLanguage.ENGLISH, profile.uiLanguage)
+        assertTrue(profile.voiceEnabled)
         assertFalse(profile.chineseOcrEnabled)
     }
 
@@ -50,6 +51,10 @@ class AccessibilityAndLocalizationTest {
             assertTrue(s.alreadyTookIt.isNotBlank())
             assertTrue(s.verifySet.isNotBlank())
             assertTrue(s.chooseVoiceAndDisplay.isNotBlank())
+            assertTrue(s.alertsAndVoiceTitle.isNotBlank())
+            assertTrue(s.voiceGuidanceTitle.isNotBlank())
+            assertTrue(s.remindersNotifTitle.isNotBlank())
+            assertTrue(s.fullScreenAlarmTitle.isNotBlank())
             assertTrue(s.settingsTitle.isNotBlank())
             assertTrue(s.displayAndAccessibility.isNotBlank())
             assertTrue(s.snooze10Min.isNotBlank())

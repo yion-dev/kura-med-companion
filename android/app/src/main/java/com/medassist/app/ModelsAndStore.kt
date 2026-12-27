@@ -135,6 +135,7 @@ data class UserProfile(
     val conditions: List<String> = emptyList(),
     val clinicOrDoctor: String = "",
     val language: AppLanguage = AppLanguage.ENGLISH,
+    val voiceEnabled: Boolean = true,
     val slowVoice: Boolean = false,
     val voiceVolume: Float = 1.0f,
     val caregiverName: String = "",
@@ -726,6 +727,7 @@ object AppStore {
             conditions = readStringList(obj, "conditions"),
             clinicOrDoctor = obj.optString("clinicOrDoctor", ""),
             language = AppLanguage.fromCode(obj.optString("language", "en")),
+            voiceEnabled = obj.optBoolean("voiceEnabled", true),
             slowVoice = obj.optBoolean("slowVoice", false),
             voiceVolume = obj.optDouble("voiceVolume", 1.0).toFloat().coerceIn(0.2f, 1.0f),
             caregiverName = obj.optString("caregiverName", ""),
@@ -746,6 +748,7 @@ object AppStore {
             .put("conditions", JSONArray(profile.conditions))
             .put("clinicOrDoctor", profile.clinicOrDoctor)
             .put("language", profile.language.code)
+            .put("voiceEnabled", profile.voiceEnabled)
             .put("slowVoice", profile.slowVoice)
             .put("voiceVolume", profile.voiceVolume.toDouble())
             .put("caregiverName", profile.caregiverName)

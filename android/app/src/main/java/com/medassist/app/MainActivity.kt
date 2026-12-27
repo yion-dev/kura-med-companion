@@ -337,7 +337,8 @@ private fun MedAssistAppContent(
         }
     }
 
-    fun speak(text: String, customProfile: UserProfile = profile) {
+    fun speak(text: String, customProfile: UserProfile = profile, forceSpeak: Boolean = false) {
+        if (!forceSpeak && !customProfile.voiceEnabled) return
         if (ttsReady && text.isNotBlank()) {
             tts.language = customProfile.language.locale
             tts.setSpeechRate(if (customProfile.slowVoice) 0.82f else 1.0f)
@@ -1154,17 +1155,36 @@ private fun MedAssistAppContent(
     if (showOnboarding) {
         WelcomeOnboardingFlow(
             initialProfile = profile,
+            initialRemindersEnabled = remindersEnabled,
+            initialAlarmStyleEnabled = alarmStyleEnabled,
             onPreviewVoice = { previewProfile ->
-                speak(GreetingHelper.localizedGreeting(previewProfile), customProfile = previewProfile)
+                speak(
+                    GreetingHelper.localizedGreeting(previewProfile),
+                    customProfile = previewProfile,
+                    forceSpeak = true,
+                )
             },
             onProfilePreviewChange = { previewProfile ->
                 updateProfile(previewProfile)
             },
-            onComplete = { completedProfile ->
+            onComplete = { completedProfile, chosenReminders, chosenAlarmStyle ->
                 updateProfile(completedProfile)
+                remindersEnabled = chosenReminders
+                AppStore.saveRemindersEnabled(context, chosenReminders)
+                alarmStyleEnabled = chosenAlarmStyle
+                AppStore.saveAlarmStyleEnabled(context, chosenAlarmStyle)
+                ReminderScheduler.syncAlarms(
+                    context,
+                    medicines,
+                    routineSlots,
+                    chosenReminders,
+                    completedProfile.language,
+                )
                 AppStore.saveOnboardingCompleted(context, true)
                 showOnboarding = false
-                requestNotificationsIfNeeded()
+                if (chosenReminders) {
+                    requestNotificationsIfNeeded()
+                }
                 speak(GreetingHelper.localizedGreeting(completedProfile), customProfile = completedProfile)
             },
         )
@@ -1608,7 +1628,7 @@ private fun MedAssistAppContent(
                         AppStore.saveAlarmStyleEnabled(context, enabled)
                     },
                     onTestVoice = { p ->
-                        speak(GreetingHelper.localizedGreeting(p), customProfile = p)
+                        speak(GreetingHelper.localizedGreeting(p), customProfile = p, forceSpeak = true)
                     },
                     onTestReminderNow = { triggerTestReminderNow() },
                     onReplayOnboarding = {

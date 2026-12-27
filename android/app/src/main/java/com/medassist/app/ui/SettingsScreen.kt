@@ -1166,6 +1166,28 @@ private fun VoiceVolumeSettingsSubScreen(
                 },
             )
 
+            Spacer(Modifier.height(20.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(MedAssistStrings.current.voiceGuidanceTitle, style = MaterialTheme.typography.bodyLarge, color = tokens.textPrimary)
+                    Text(MedAssistStrings.current.voiceGuidanceHint, style = MaterialTheme.typography.bodyMedium, color = tokens.textMuted)
+                }
+                Switch(
+                    checked = profile.voiceEnabled,
+                    onCheckedChange = { onUpdateProfile(profile.copy(voiceEnabled = it)) },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = tokens.pillWhiteFg,
+                        checkedTrackColor = tokens.pillWhiteBg,
+                        uncheckedThumbColor = tokens.textSecondary,
+                        uncheckedTrackColor = tokens.subtleFill,
+                    ),
+                )
+            }
+
             Spacer(Modifier.height(24.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
