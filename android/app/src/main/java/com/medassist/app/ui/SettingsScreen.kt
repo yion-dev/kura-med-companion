@@ -338,8 +338,8 @@ private fun SettingsRootMenuScreen(
             OpenSettingRow(
                 label = strings.onDeviceAiAndStorage,
                 value = when {
-                    OnnxPillEmbedder.isEnsembleAvailable -> "v5 + ConvNeXt"
-                    OnnxPillEmbedder.isAvailable -> "MobileNetV3 v5"
+                    OnnxPillEmbedder.isEnsembleAvailable -> "v6 + DINOv2-S"
+                    OnnxPillEmbedder.isAvailable -> "MobileNetV3 v6"
                     else -> "Lab Fallback"
                 },
                 onClick = onOpenPrivacyAi,
@@ -1733,8 +1733,8 @@ private fun PrivacyAiSettingsSubScreen(
         OpenSettingRow(
             label = "Pill matcher",
             value = when {
-                OnnxPillEmbedder.isEnsembleAvailable -> "MobileNetV3 + ConvNeXt Ensemble"
-                OnnxPillEmbedder.isAvailable -> "MobileNetV3-Large ONNX"
+                OnnxPillEmbedder.isEnsembleAvailable -> "MobileNetV3 v6 + DINOv2-Small INT8"
+                OnnxPillEmbedder.isAvailable -> "MobileNetV3-Large v6 ONNX"
                 else -> "CIE Lab Fallback"
             },
             onClick = {},
