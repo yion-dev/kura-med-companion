@@ -1003,6 +1003,8 @@ def main() -> int:
     parser.add_argument("--resume", type=Path, default=None, help="Resume full training state (backbone + arcface + optimizer + scheduler) from last_pill_embedder.pt")
     parser.add_argument("--reset-lr", action="store_true", help="With --resume: restore backbone + arcface weights, but start a fresh epoch/LR cosine schedule (ideal for Stage-2 low-LR polish)")
     parser.add_argument("--teacher-checkpoint", type=Path, default=None, help="Optional frozen teacher pill embedder checkpoint for relational similarity distillation")
+    parser.add_argument("--secondary-teacher-checkpoint", type=Path, default=None, help="Optional second frozen teacher checkpoint fused with --teacher-checkpoint for dual-teacher ensemble KD")
+    parser.add_argument("--secondary-teacher-weight", type=float, default=0.40, help="Ensemble weight for --secondary-teacher-checkpoint (primary gets 1 - weight)")
     parser.add_argument("--distill-weight", type=float, default=3.0, help="Base weight for relational distillation loss when --teacher-checkpoint is set (cosine-decays to 25%)")
     parser.add_argument("--feature-kd-weight", type=float, default=0.0, help="Optional direct feature-alignment cosine KD weight via a train-only linear projector (cosine-decays to 25%; discarded at export)")
     parser.add_argument("--distill-temp", type=float, default=0.10, help="Softmax temperature for relational neighbor KL distillation")
@@ -1110,6 +1112,9 @@ def main() -> int:
     teacher: nn.Module | None = None
     teacher_image_size = args.image_size
     teacher_dim = 0
+    teacher2: nn.Module | None = None
+    teacher2_image_size = args.image_size
+    teacher2_dim = 0
     kd_projector: nn.Module | None = None
     if args.teacher_checkpoint is not None:
         teacher, t_meta = load_backbone_from_checkpoint(args.teacher_checkpoint)
@@ -1118,11 +1123,24 @@ def main() -> int:
         teacher_dim = int(t_meta.get("embed_dim", 512))
         for p in teacher.parameters():
             p.requires_grad = False
-        if args.feature_kd_weight > 0.0 and teacher_dim > 0:
-            kd_projector = nn.Linear(embedding_dim, teacher_dim, bias=False).to(device)
-            if embedding_dim == teacher_dim:
+        if args.secondary_teacher_checkpoint is not None:
+            teacher2, t2_meta = load_backbone_from_checkpoint(args.secondary_teacher_checkpoint)
+            teacher2 = teacher2.to(device).eval()
+            teacher2_image_size = int(t2_meta.get("image_size", args.image_size))
+            teacher2_dim = int(t2_meta.get("embed_dim", 512))
+            for p in teacher2.parameters():
+                p.requires_grad = False
+            print(
+                f"Secondary teacher active (weight={args.secondary_teacher_weight:.2f}): "
+                f"{args.secondary_teacher_checkpoint} "
+                f"(backbone={t2_meta.get('backbone', 'unknown')}, img_size={teacher2_image_size}, dim={teacher2_dim})"
+            )
+        total_teacher_dim = teacher_dim + teacher2_dim
+        if args.feature_kd_weight > 0.0 and total_teacher_dim > 0:
+            kd_projector = nn.Linear(embedding_dim, total_teacher_dim, bias=False).to(device)
+            if embedding_dim == total_teacher_dim:
                 nn.init.eye_(kd_projector.weight)
-            print(f"Direct feature-alignment KD projector active: {embedding_dim}->{teacher_dim} (weight={args.feature_kd_weight})")
+            print(f"Direct feature-alignment KD projector active: {embedding_dim}->{total_teacher_dim} (weight={args.feature_kd_weight})")
         print(
             f"Teacher distillation active: {args.teacher_checkpoint} "
             f"(backbone={t_meta.get('backbone', 'mobilenet_v3_large')}, img_size={teacher_image_size}, "
@@ -1315,8 +1333,22 @@ def main() -> int:
                             else imgs
                         )
                         t_feats = teacher(t_in)
+                        if teacher2 is not None:
+                            t2_in = (
+                                t_in
+                                if teacher2_image_size == teacher_image_size
+                                else (
+                                    F.interpolate(imgs, size=(teacher2_image_size, teacher2_image_size), mode="bilinear", align_corners=False)
+                                    if imgs.shape[-1] != teacher2_image_size
+                                    else imgs
+                                )
+                            )
+                            t2_feats = teacher2(t2_in)
+                        else:
+                            t2_feats = None
                 else:
                     t_feats = None
+                    t2_feats = None
 
             # Compute L2 normalization, Sub-Center ArcFace, triplet, and distillation in FP32 for stability.
             embs = F.normalize(feats.float(), p=2.0, dim=1)
@@ -1334,6 +1366,15 @@ def main() -> int:
             loss_fkd = embs.new_tensor(0.0)
             if t_feats is not None:
                 t_embs = F.normalize(t_feats.float(), p=2.0, dim=1)
+                if t2_feats is not None:
+                    t2_embs = F.normalize(t2_feats.float(), p=2.0, dim=1)
+                    w2 = min(max(float(args.secondary_teacher_weight), 0.0), 1.0)
+                    w1 = 1.0 - w2
+                    t_embs = F.normalize(
+                        torch.cat([math.sqrt(w1) * t_embs, math.sqrt(w2) * t2_embs], dim=1),
+                        p=2.0,
+                        dim=1,
+                    )
                 if kd_scale > 0.0:
                     loss_kd = relational_distillation_loss(embs, t_embs, temperature=args.distill_temp)
                 if fkd_scale > 0.0 and kd_projector is not None:
