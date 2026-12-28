@@ -3,35 +3,36 @@ package com.medassist.app
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
+import ai.onnxruntime.TensorInfo
 import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
 import java.nio.FloatBuffer
 
 /**
- * Tiny (~3.36 MB FP32, ~2.3 ms CPU) on-device neural pill segmenter powered by ONNX Runtime.
+ * Tiny (~1.93 MB FP16-weights, ~5.9 ms CPU) on-device neural pill segmenter v2 powered by ONNX Runtime.
  *
- * Replaces heuristic CIE Lab border-distance + Sobel cropping on difficult real-phone surfaces
- * (bare palm holds, white tablets on white counters, patterned tablecloths, multi-pill scenes).
- * Takes any RGB bitmap, resizes to 160x160 with ImageNet normalization, and returns a flat
- * 160x160 foreground probability map in [0f, 1f].
+ * MobileNetV3-Large[:13] + Lite-ASPP + FPN (224x224) trained with multi-scale pills (0.16-0.88),
+ * empty/distractor hard negatives (0.0% empty FP), finger-pinch occlusions, and translucent gelcaps.
+ * Auto-detects input resolution from the ONNX input tensor shape and returns a flat [inputSize x inputSize]
+ * foreground probability map in [0f, 1f].
  */
 object OnnxPillSegmenter {
     private const val TAG = "OnnxPillSegmenter"
-    private const val MODEL_ASSET = "pill_segmenter_160.onnx"
+    private const val MODEL_ASSET = "pill_segmenter_224.onnx"
     private const val INPUT_NAME = "image"
-    const val INPUT_SIZE = 160
+    const val INPUT_SIZE = 224
 
-    private val MEAN = floatArrayOf(0.485f, 0.456f, 0.406f)
-    private val STD = floatArrayOf(0.229f, 0.224f, 0.225f)
-
-    private class ScratchBuffers {
-        val planeSize: Int = INPUT_SIZE * INPUT_SIZE
+    private class ScratchBuffers(val size: Int) {
+        val planeSize: Int = size * size
         val pixels: IntArray = IntArray(planeSize)
         val inputBuffer: FloatBuffer = FloatBuffer.allocate(3 * planeSize)
     }
 
-    private val scratchHolder = ThreadLocal<ScratchBuffers>()
+    private val MEAN = floatArrayOf(0.485f, 0.456f, 0.406f)
+    private val STD = floatArrayOf(0.229f, 0.224f, 0.225f)
+
+    private val scratchHolder = ThreadLocal<ScratchBuffers?>()
 
     @Volatile
     private var env: OrtEnvironment? = null
@@ -40,13 +41,21 @@ object OnnxPillSegmenter {
     private var session: OrtSession? = null
 
     @Volatile
+    private var resolvedInputSize: Int = INPUT_SIZE
+
+    @Volatile
     private var loadAttempted = false
 
     val isAvailable: Boolean
         get() = session != null
 
-    private fun scratch(): ScratchBuffers {
-        return scratchHolder.get() ?: ScratchBuffers().also { scratchHolder.set(it) }
+    val currentInputSize: Int
+        get() = resolvedInputSize
+
+    private fun scratchFor(size: Int): ScratchBuffers {
+        val existing = scratchHolder.get()
+        if (existing != null && existing.size == size) return existing
+        return ScratchBuffers(size).also { scratchHolder.set(it) }
     }
 
     @Synchronized
@@ -72,6 +81,9 @@ object OnnxPillSegmenter {
                 }
             }
             val ortSession = ortEnv.createSession(modelBytes, opts)
+            val info = ortSession.inputInfo[INPUT_NAME]?.info as? TensorInfo
+            val shapeH = info?.shape?.getOrNull(2)?.toInt() ?: INPUT_SIZE
+            resolvedInputSize = if (shapeH in 96..512) shapeH else INPUT_SIZE
             env = ortEnv
             session = ortSession
             ortEnv to ortSession
@@ -107,13 +119,14 @@ object OnnxPillSegmenter {
         ortSession: OrtSession,
         bitmap: Bitmap,
     ): FloatArray? {
-        val scaled = if (bitmap.width == INPUT_SIZE && bitmap.height == INPUT_SIZE) {
+        val size = resolvedInputSize
+        val scaled = if (bitmap.width == size && bitmap.height == size) {
             bitmap
         } else {
-            Bitmap.createScaledBitmap(bitmap, INPUT_SIZE, INPUT_SIZE, true)
+            Bitmap.createScaledBitmap(bitmap, size, size, true)
         }
-        val buf = scratch()
-        scaled.getPixels(buf.pixels, 0, INPUT_SIZE, 0, 0, INPUT_SIZE, INPUT_SIZE)
+        val buf = scratchFor(size)
+        scaled.getPixels(buf.pixels, 0, size, 0, 0, size, size)
         if (scaled !== bitmap) {
             scaled.recycle()
         }
@@ -131,7 +144,7 @@ object OnnxPillSegmenter {
         }
         dst.rewind()
 
-        val shape = longArrayOf(1L, 3L, INPUT_SIZE.toLong(), INPUT_SIZE.toLong())
+        val shape = longArrayOf(1L, 3L, size.toLong(), size.toLong())
         return runCatching {
             OnnxTensor.createTensor(ortEnv, dst, shape).use { inputTensor ->
                 ortSession.run(mapOf(INPUT_NAME to inputTensor)).use { results ->
@@ -140,9 +153,9 @@ object OnnxPillSegmenter {
                     val grid = nested[0][0]
                     val flat = FloatArray(plane)
                     var outIdx = 0
-                    for (y in 0 until INPUT_SIZE) {
+                    for (y in 0 until size) {
                         val row = grid[y]
-                        for (x in 0 until INPUT_SIZE) {
+                        for (x in 0 until size) {
                             flat[outIdx++] = row[x]
                         }
                     }

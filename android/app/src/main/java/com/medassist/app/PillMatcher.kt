@@ -146,7 +146,7 @@ data class LivePillFrameAssessment(
  * Pipeline:
  * 1. EXIF-aware downsampled Bitmap load
  * 2. Blur / brightness / glare quality check
- * 3. Tiny Neural Pill Segmenter (pill_segmenter_160.onnx) with CIE Lab + Sobel fallback
+ * 3. Tiny Neural Pill Segmenter v2 (pill_segmenter_224.onnx, Lite-ASPP + FPN, FP16w) with CIE Lab + Sobel fallback
  * 4. Dual-model CNN + DINOv2-Small ViT neural embedding (40% DINOv2-Base-distilled MobileNetV3-Large v6 288px +
  *    60% DINOv2-Small ViT 280px INT8, 1,472-d fused with foreground-only Gray-World color constancy;
  *    78% neural + 14% Gray-World shadow-resistant 4x6x6 CIE Lab color + 8% PCA shape + 75/25 enrolled prototype
@@ -331,7 +331,7 @@ object PillMatcher {
             val neuralCrop = buildCropFromNeuralProbMask(
                 bitmap = bitmap,
                 probs = neuralProbs,
-                maskSize = OnnxPillSegmenter.INPUT_SIZE,
+                maskSize = OnnxPillSegmenter.currentInputSize,
                 padRatio = min(padRatio, 0.14f),
             )
             if (neuralCrop != null) return neuralCrop
@@ -594,18 +594,19 @@ object PillMatcher {
         val croppedBitmap = Bitmap.createBitmap(bitmap, x1, y1, cropW, cropH)
         val areaRatio = (fbw * fbh) / (origW.toFloat() * origH.toFloat())
 
-        // Neural mask is already tight and accurate; 1px dilation preserves the pill rim cleanly
-        // while keeping palm skin and table textures completely masked to neutral ImageNet gray.
+        // Segmenter v2 (224x224) mask is tight and halo-free; bilinearly interpolate probabilities
+        // restricted to the winning component (+1px rim guard) to eliminate nearest-neighbor staircase
+        // edges while strictly zeroing out any edge distractor pills or palm skin.
         val dilatedComp = dilateComponentMask(bestBox.componentMask, maskSize, maskSize, radius = 1)
-        val maskedBitmap = applyNeutralBackgroundMask(
+        val maskedBitmap = applyNeuralBilinearMask(
             cropped = croppedBitmap,
             cropX = x1,
             cropY = y1,
             scaleX = scaleX,
             scaleY = scaleY,
-            mask = dilatedComp,
-            maskW = maskSize,
-            maskH = maskSize,
+            probs = probs,
+            componentMask = dilatedComp,
+            maskSize = maskSize,
         )
 
         val fgSize = 96
@@ -634,6 +635,71 @@ object PillMatcher {
             maskSize = fgSize,
             majorAxisDeg = bestBox.majorAxisDeg,
         )
+    }
+
+    internal fun sampleBilinearProb(probs: FloatArray, maskSize: Int, fx: Float, fy: Float): Float {
+        val maxIdx = maskSize - 1
+        val cx = fx.coerceIn(0f, maxIdx.toFloat())
+        val cy = fy.coerceIn(0f, maxIdx.toFloat())
+        val x0 = cx.toInt()
+        val y0 = cy.toInt()
+        val x1 = min(maxIdx, x0 + 1)
+        val y1 = min(maxIdx, y0 + 1)
+        val tx = cx - x0
+        val ty = cy - y0
+        val row0 = y0 * maskSize
+        val row1 = y1 * maskSize
+        val top = probs[row0 + x0] * (1f - tx) + probs[row0 + x1] * tx
+        val bot = probs[row1 + x0] * (1f - tx) + probs[row1 + x1] * tx
+        return top * (1f - ty) + bot * ty
+    }
+
+    private fun applyNeuralBilinearMask(
+        cropped: Bitmap,
+        cropX: Int,
+        cropY: Int,
+        scaleX: Float,
+        scaleY: Float,
+        probs: FloatArray,
+        componentMask: BooleanArray,
+        maskSize: Int,
+    ): Bitmap {
+        val w = cropped.width
+        val h = cropped.height
+        val pixels = IntArray(w * h)
+        cropped.getPixels(pixels, 0, w, 0, 0, w, h)
+        val bgR = (NEUTRAL_BG_COLOR shr 16) and 0xFF
+        val bgG = (NEUTRAL_BG_COLOR shr 8) and 0xFF
+        val bgB = NEUTRAL_BG_COLOR and 0xFF
+        for (y in 0 until h) {
+            val fy = (cropY + y + 0.5f) * scaleY - 0.5f
+            val wy = fy.roundToInt().coerceIn(0, maskSize - 1)
+            val row = y * w
+            val mRow = wy * maskSize
+            for (x in 0 until w) {
+                val fx = (cropX + x + 0.5f) * scaleX - 0.5f
+                val wx = fx.roundToInt().coerceIn(0, maskSize - 1)
+                if (!componentMask[mRow + wx]) {
+                    pixels[row + x] = NEUTRAL_BG_COLOR
+                    continue
+                }
+                val p = sampleBilinearProb(probs, maskSize, fx, fy)
+                if (p >= 0.60f) continue
+                if (p <= 0.30f) {
+                    pixels[row + x] = NEUTRAL_BG_COLOR
+                    continue
+                }
+                val a = (p - 0.30f) / 0.30f
+                val c = pixels[row + x]
+                val r = (((c shr 16) and 0xFF) * a + bgR * (1f - a)).roundToInt().coerceIn(0, 255)
+                val g = (((c shr 8) and 0xFF) * a + bgG * (1f - a)).roundToInt().coerceIn(0, 255)
+                val b = ((c and 0xFF) * a + bgB * (1f - a)).roundToInt().coerceIn(0, 255)
+                pixels[row + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        }
+        return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
+            setPixels(pixels, 0, w, 0, 0, w, h)
+        }
     }
 
     private fun applyNeutralBackgroundMask(

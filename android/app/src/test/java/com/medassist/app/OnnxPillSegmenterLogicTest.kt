@@ -129,4 +129,31 @@ class OnnxPillSegmenterLogicTest {
         // Diagonal oblong at -42 deg (up-right): rotate +42 deg CW to horizontal
         assertEquals(42f, PillMatcher.computeOcrDerotationDeg(aspectRatio = 0.45f, majorAxisDeg = -42f), 0.001f)
     }
+
+    @Test
+    fun segmenterV2224pxAssetExistsAndHandlesSmallPillWithBilinearSampling() {
+        val assetFile = java.io.File("src/main/assets/pill_segmenter_224.onnx")
+        assertTrue("Expected bundled Segmenter v2 ONNX at ${assetFile.absolutePath}", assetFile.isFile)
+        assertTrue("Expected FP16w asset < 2.5 MB, got ${assetFile.length()}", assetFile.length() in 1_000_000L..2_500_000L)
+
+        // Small real-distance pill (radius 18px in 224x224 = ~2.0% area)
+        val size = 224
+        val probs = FloatArray(size * size)
+        for (y in 0 until size) {
+            for (x in 0 until size) {
+                if (hypot((x - 112).toDouble(), (y - 112).toDouble()) <= 18.0) {
+                    probs[y * size + x] = 0.96f
+                }
+            }
+        }
+        val result = PillMatcher.extractNeuralPillComponent(probs, size, origW = 800, origH = 800)
+        assertNotNull("Expected small 224px pill to be detected", result)
+        val (_, aspect) = result!!
+        assertTrue("Expected round small pill aspect >= 0.90, got $aspect", aspect >= 0.90f)
+
+        // Bilinear sampling smoothly interpolates across a 0 -> 1 step edge
+        val edgeGrid = floatArrayOf(0f, 1f, 0f, 1f)
+        assertEquals(0.5f, PillMatcher.sampleBilinearProb(edgeGrid, 2, 0.5f, 0.5f), 1e-4f)
+        assertEquals(0.25f, PillMatcher.sampleBilinearProb(edgeGrid, 2, 0.25f, 0.5f), 1e-4f)
+    }
 }

@@ -1742,7 +1742,7 @@ private fun PrivacyAiSettingsSubScreen(
         )
         OpenSettingRow(
             label = "Pill segmenter",
-            value = if (OnnxPillSegmenter.isAvailable) "Neural FPN (160px)" else "CIE Lab + Sobel",
+            value = if (OnnxPillSegmenter.isAvailable) "Neural ASPP-FPN (${OnnxPillSegmenter.currentInputSize}px)" else "CIE Lab + Sobel",
             onClick = {},
             showChevron = false,
         )
