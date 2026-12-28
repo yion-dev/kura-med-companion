@@ -90,6 +90,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.mlkit.vision.common.InputImage
 import com.medassist.app.AppLanguage
@@ -202,6 +204,19 @@ fun LiveCameraScreen(
     ) { granted ->
         hasPermission = granted
         if (!granted) permissionDeniedOnce = true
+    }
+
+    // Re-check camera permission when returning from Android App Settings.
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                    PackageManager.PERMISSION_GRANTED
+                if (granted) hasPermission = true
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(Unit) {
@@ -679,23 +694,30 @@ fun LiveCameraScreen(
                                     if (barcodeMatch != null && barcodeMatch.matchedMedicine != null) {
                                         transientMissCount = 0
                                         val med = barcodeMatch.matchedMedicine
-                                        val next = if (barcodeMatch.status == MatchStatus.WRONG_MEDICINE) {
-                                            LiveOverlayUiState(
+                                        val next = when {
+                                            barcodeMatch.expiryWarning != null -> LiveOverlayUiState(
+                                                reticle = ReticleState.MISMATCH_RED,
+                                                badge = "EXPIRED PACK · ${med.name.uppercase()}",
+                                                hint = barcodeMatch.expiryWarning,
+                                                matchedMedicine = med,
+                                            )
+                                            barcodeMatch.status == MatchStatus.WRONG_MEDICINE -> LiveOverlayUiState(
                                                 reticle = ReticleState.MISMATCH_RED,
                                                 badge = "WRONG PACK · BARCODE",
                                                 hint = barcodeMatch.spokenSummary,
                                                 matchedMedicine = med,
                                             )
-                                        } else {
-                                            val qtyDose = listOf(med.formattedQuantity(), med.dose)
-                                                .filter { it.isNotBlank() }
-                                                .joinToString(" · ")
-                                            LiveOverlayUiState(
-                                                reticle = ReticleState.LOCKED_GREEN,
-                                                badge = "BARCODE · ${med.name.uppercase()}",
-                                                hint = "Take $qtyDose — hold steady or tap to confirm",
-                                                matchedMedicine = med,
-                                            )
+                                            else -> {
+                                                val qtyDose = listOf(med.formattedQuantity(), med.dose)
+                                                    .filter { it.isNotBlank() }
+                                                    .joinToString(" · ")
+                                                LiveOverlayUiState(
+                                                    reticle = ReticleState.LOCKED_GREEN,
+                                                    badge = "BARCODE · ${med.name.uppercase()}",
+                                                    hint = "Take $qtyDose — hold steady or tap to confirm",
+                                                    matchedMedicine = med,
+                                                )
+                                            }
                                         }
                                         mainHandler.post { uiState = next }
                                         finishBottleAnalysis()
@@ -942,17 +964,33 @@ fun LiveCameraScreen(
 
         onDispose {
             disposed.set(true)
-            try {
-                providerFuture.get().unbindAll()
-            } catch (_: Throwable) {
+            if (providerFuture.isDone) {
+                try {
+                    providerFuture.get().unbindAll()
+                } catch (_: Throwable) {
+                }
             }
+            // Close ML Kit clients on the same single-thread analysis executor so no in-flight frame races close().
             try {
-                mlKitRecognizer.close()
+                analysisExecutor.execute {
+                    try {
+                        mlKitRecognizer.close()
+                    } catch (_: Throwable) {
+                    }
+                    try {
+                        barcodeScanner.close()
+                    } catch (_: Throwable) {
+                    }
+                }
             } catch (_: Throwable) {
-            }
-            try {
-                barcodeScanner.close()
-            } catch (_: Throwable) {
+                try {
+                    mlKitRecognizer.close()
+                } catch (_: Throwable) {
+                }
+                try {
+                    barcodeScanner.close()
+                } catch (_: Throwable) {
+                }
             }
             analysisExecutor.shutdown()
         }
@@ -1539,10 +1577,12 @@ private fun CheckModeToggleChip(
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(width = 100.dp, height = 44.dp)
+            .widthIn(min = 100.dp)
+            .heightIn(min = 44.dp)
             .clip(CircleShape)
             .background(bgColor)
-            .clickable(enabled = enabled, role = Role.Tab, onClick = onClick),
+            .clickable(enabled = enabled, role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 14.dp),
     ) {
         Text(
             text = label,
@@ -1556,6 +1596,7 @@ private fun CheckModeToggleChip(
                 else -> Color.White.copy(alpha = 0.35f)
             },
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -1636,7 +1677,8 @@ private fun CameraPermissionGate(
     onBack: () -> Unit,
 ) {
     val tokens = MedAssistThemeTokens.colors
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    val context = LocalContext.current
+    Box(modifier = Modifier.fillMaxSize().background(tokens.canvas)) {
         AmbientAuraBackground(mood = AuraMood.PILLS)
         Column(
             modifier = Modifier
@@ -1645,12 +1687,12 @@ private fun CameraPermissionGate(
                 .navigationBarsPadding()
                 .padding(horizontal = 24.dp, vertical = 14.dp),
         ) {
-            IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
+            IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
                 AppIcon(AppIcons.Back, "Back", size = 20.dp, tint = tokens.textPrimary)
             }
             Spacer(Modifier.weight(1f))
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                AppIcon(AppIcons.Camera, null, size = 34.dp, tint = Color.White)
+                AppIcon(AppIcons.Camera, null, size = 34.dp, tint = tokens.textPrimary)
                 Text(
                     text = "Camera access",
                     style = MaterialTheme.typography.displaySmall.copy(
@@ -1661,7 +1703,7 @@ private fun CameraPermissionGate(
                 )
                 Text(
                     text = if (deniedOnce) {
-                        "Camera permission is required for Kura's live pill viewfinder. Please allow access to scan bottles and verify pills."
+                        "Camera permission is required for Kura's live pill viewfinder. If Android blocked the prompt, open App Settings to enable Camera."
                     } else {
                         "Kura uses your camera completely offline to read medicine labels and show live green verification over your pills."
                     },
@@ -1670,10 +1712,26 @@ private fun CameraPermissionGate(
                 )
                 Spacer(Modifier.height(8.dp))
                 PrimaryWhitePillButton(
-                    text = "Allow camera",
+                    text = if (deniedOnce) "Try camera prompt again" else "Allow camera",
                     onClick = onRequestPermission,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (deniedOnce) {
+                    HairlinePillButton(
+                        text = "Open App Settings",
+                        onClick = {
+                            try {
+                                val intent = android.content.Intent(
+                                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    android.net.Uri.fromParts("package", context.packageName, null),
+                                )
+                                context.startActivity(intent)
+                            } catch (_: Throwable) {
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 HairlinePillButton(
                     text = "Go back",
                     onClick = onBack,

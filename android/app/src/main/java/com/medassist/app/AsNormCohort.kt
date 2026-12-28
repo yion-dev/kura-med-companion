@@ -87,6 +87,27 @@ object AsNormCohort {
             return CohortStats(mean = mean, std = std)
         }
 
+        private val statsCacheLock = Any()
+        private val statsCache = object : LinkedHashMap<String, CohortStats>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CohortStats>?): Boolean = size > 128
+        }
+
+        fun computeStatsCached(cacheKey: String, embedding: List<Float>): CohortStats? {
+            if (embedding.size != dim) return null
+            if (cacheKey.isNotBlank()) {
+                synchronized(statsCacheLock) {
+                    statsCache[cacheKey]?.let { return it }
+                }
+            }
+            val computed = computeStats(embedding) ?: return null
+            if (cacheKey.isNotBlank()) {
+                synchronized(statsCacheLock) {
+                    statsCache[cacheKey] = computed
+                }
+            }
+            return computed
+        }
+
         fun computeStats(embedding: List<Float>): CohortStats? {
             if (embedding.size != dim) return null
             val arr = FloatArray(dim) { embedding[it] }
@@ -104,7 +125,7 @@ object AsNormCohort {
     private var cachedBank: Bank? = null
 
     @Volatile
-    private var loadAttempted = false
+    private var assetMissing = false
 
     val isAvailable: Boolean
         get() = cachedBank != null
@@ -112,10 +133,15 @@ object AsNormCohort {
     @Synchronized
     fun load(context: Context): Bank? {
         cachedBank?.let { return it }
-        if (loadAttempted) return null
-        loadAttempted = true
+        if (assetMissing) return null
         return runCatching {
-            context.applicationContext.assets.open(ASSET_NAME).use { parseBinary(it) }
+            val stream = try {
+                context.applicationContext.assets.open(ASSET_NAME)
+            } catch (ioErr: java.io.IOException) {
+                assetMissing = true
+                throw ioErr
+            }
+            stream.use { parseBinary(it) }
         }.onSuccess { bank ->
             cachedBank = bank
         }.onFailure { err ->

@@ -41,18 +41,34 @@ class MedicationAlarmService : Service() {
     private var currentBody: String = "Time for your scheduled medicine."
     private var currentSlotId: String = ""
     private var currentExpectedMedIds: String = ""
+    private var currentSnoozeCount: Int = 0
 
     private val autoTimeoutRunnable = Runnable {
-        // Auto-silence after 90s and schedule a 10-minute follow-up snooze so the dose isn't missed.
         val expected = currentExpectedMedIds.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-        ReminderScheduler.scheduleSnooze(
-            context = this,
-            title = currentTitle,
-            body = currentBody,
-            expectedMedIds = expected,
-            slotId = currentSlotId,
-            delayMinutes = 10,
-        )
+        if (currentSnoozeCount < ReminderScheduler.MAX_AUTO_SNOOZES) {
+            // Auto-silence after 90s and schedule a 10-minute follow-up snooze (capped at 3 retries).
+            ReminderScheduler.scheduleSnooze(
+                context = this,
+                title = currentTitle,
+                body = currentBody,
+                expectedMedIds = expected,
+                slotId = currentSlotId,
+                delayMinutes = 10,
+                snoozeCount = currentSnoozeCount + 1,
+            )
+        } else {
+            // Stop looping forever; leave a quiet missed-dose notification on the lock screen.
+            val cleanTitle = currentTitle.replace(Regex("(\\s*\\(Snoozed\\))+\\s*$"), "").trim()
+            ReminderScheduler.showNotificationNow(
+                context = this,
+                title = "Missed reminder · $cleanTitle",
+                body = currentBody,
+                notificationId = MISSED_ALARM_NOTIFICATION_ID,
+                expectedMedIds = expected,
+                slotId = currentSlotId,
+                urgentFullScreenFallback = false,
+            )
+        }
         stopSelf()
     }
 
@@ -69,9 +85,11 @@ class MedicationAlarmService : Service() {
             ?: "Time to take your scheduled medicine."
         currentSlotId = intent?.getStringExtra(ReminderScheduler.EXTRA_SLOT_ID).orEmpty()
         currentExpectedMedIds = intent?.getStringExtra(ReminderScheduler.EXTRA_EXPECTED_MED_IDS).orEmpty()
+        currentSnoozeCount = intent?.getIntExtra(ReminderScheduler.EXTRA_SNOOZE_COUNT, 0) ?: 0
 
         ensureAlarmChannel(this)
         acquireAlarmWakeLocks()
+        releaseHandoffWakeLock()
 
         val fullScreenIntent = buildAlarmActivityIntent(
             context = this,
@@ -230,6 +248,13 @@ class MedicationAlarmService : Service() {
     private fun speakAlarmCue() {
         val profile = AppStore.loadProfile(this)
         if (!profile.voiceEnabled) return
+        // Clean up any previous TTS engine if a second alarm arrives while this service is active.
+        try {
+            tts?.stop()
+            tts?.shutdown()
+        } catch (_: Throwable) {
+        }
+        tts = null
         val spoken = "$currentTitle. $currentBody"
         val restoreVolumeRunnable = Runnable {
             try {
@@ -239,7 +264,10 @@ class MedicationAlarmService : Service() {
         }
         tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                tts?.language = profile.language.locale
+                val langResult = tts?.setLanguage(profile.language.locale)
+                if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    tts?.setLanguage(java.util.Locale.ENGLISH)
+                }
                 tts?.setSpeechRate(if (profile.slowVoice) 0.78f else 0.96f)
                 tts?.setAudioAttributes(
                     AudioAttributes.Builder()
@@ -339,14 +367,49 @@ class MedicationAlarmService : Service() {
         tts = null
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.cancel(ALARM_NOTIFICATION_ID)
+        manager.cancel(FALLBACK_ALARM_NOTIFICATION_ID)
+        // Notify any open AlarmRingingActivity to release FLAG_KEEP_SCREEN_ON and close.
+        sendBroadcast(Intent(ACTION_ALARM_STOPPED).setPackage(packageName))
         super.onDestroy()
     }
 
     companion object {
         const val ALARM_CHANNEL_ID = "medassist_alarms"
         const val ALARM_NOTIFICATION_ID = 9501
+        const val FALLBACK_ALARM_NOTIFICATION_ID = 9502
+        const val MISSED_ALARM_NOTIFICATION_ID = 9503
         const val ACTION_STOP = "com.medassist.app.ACTION_STOP_ALARM"
+        const val ACTION_ALARM_STOPPED = "com.medassist.app.ACTION_ALARM_STOPPED"
         private const val AUTO_TIMEOUT_MS = 90_000L
+
+        private val handoffLock = Any()
+        private var handoffWakeLock: PowerManager.WakeLock? = null
+
+        fun acquireHandoffWakeLock(context: Context) {
+            synchronized(handoffLock) {
+                try {
+                    val pm = context.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                        ?: return
+                    if (handoffWakeLock?.isHeld != true) {
+                        handoffWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "kura:alarm_handoff").apply {
+                            setReferenceCounted(false)
+                            acquire(15_000L)
+                        }
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+        }
+
+        fun releaseHandoffWakeLock() {
+            synchronized(handoffLock) {
+                try {
+                    if (handoffWakeLock?.isHeld == true) handoffWakeLock?.release()
+                } catch (_: Throwable) {
+                }
+                handoffWakeLock = null
+            }
+        }
 
         fun ensureAlarmChannel(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -389,22 +452,25 @@ class MedicationAlarmService : Service() {
             body: String,
             slotId: String,
             expectedMedIds: List<String>,
+            snoozeCount: Int = 0,
         ) {
             val intent = Intent(context, MedicationAlarmService::class.java).apply {
                 putExtra(ReminderScheduler.EXTRA_TITLE, title)
                 putExtra(ReminderScheduler.EXTRA_BODY, body)
                 putExtra(ReminderScheduler.EXTRA_SLOT_ID, slotId)
                 putExtra(ReminderScheduler.EXTRA_EXPECTED_MED_IDS, expectedMedIds.joinToString(","))
+                putExtra(ReminderScheduler.EXTRA_SNOOZE_COUNT, snoozeCount)
             }
             try {
                 ContextCompat.startForegroundService(context, intent)
             } catch (_: Throwable) {
+                releaseHandoffWakeLock()
                 // Fallback if foreground service launch is blocked by OEM restriction:
                 ReminderScheduler.showNotificationNow(
                     context = context,
                     title = title,
                     body = body,
-                    notificationId = slotId.hashCode(),
+                    notificationId = FALLBACK_ALARM_NOTIFICATION_ID,
                     expectedMedIds = expectedMedIds,
                     slotId = slotId,
                     urgentFullScreenFallback = true,
@@ -413,12 +479,15 @@ class MedicationAlarmService : Service() {
         }
 
         fun stopAlarm(context: Context) {
+            releaseHandoffWakeLock()
             try {
                 context.stopService(Intent(context, MedicationAlarmService::class.java))
             } catch (_: Throwable) {
             }
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             manager.cancel(ALARM_NOTIFICATION_ID)
+            manager.cancel(FALLBACK_ALARM_NOTIFICATION_ID)
+            context.sendBroadcast(Intent(ACTION_ALARM_STOPPED).setPackage(context.packageName))
         }
     }
 }

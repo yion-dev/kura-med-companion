@@ -68,13 +68,13 @@ object DrugCatalog {
             genericName = "Celecoxib",
             brands = listOf("Celebrex"),
             purpose = "Joint pain & arthritis relief",
-            allergyClasses = listOf("NSAIDs", "Sulfa drugs", "Sulfonamides"),
+            allergyClasses = listOf("NSAIDs", "COX-2 inhibitors", "Sulfa drugs", "Sulfonamides"),
         ),
         DrugInfo(
             genericName = "Etoricoxib",
             brands = listOf("Arcoxia"),
             purpose = "Joint pain & gout relief",
-            allergyClasses = listOf("NSAIDs"),
+            allergyClasses = listOf("NSAIDs", "COX-2 inhibitors"),
         ),
         DrugInfo(
             genericName = "Aspirin",
@@ -84,9 +84,15 @@ object DrugCatalog {
         ),
         DrugInfo(
             genericName = "Tramadol",
-            brands = listOf("Ultram", "Tramal", "Ultracet"),
+            brands = listOf("Ultram", "Tramal"),
             purpose = "Moderate pain relief",
             allergyClasses = listOf("Opioids", "Tramadol"),
+        ),
+        DrugInfo(
+            genericName = "Tramadol + Paracetamol",
+            brands = listOf("Ultracet", "Zaldiar"),
+            purpose = "Moderate pain relief (combo)",
+            allergyClasses = listOf("Opioids", "Tramadol", "Paracetamol", "Acetaminophen"),
         ),
 
         // Diabetes
@@ -115,8 +121,13 @@ object DrugCatalog {
         ),
         DrugInfo(
             genericName = "Sitagliptin",
-            brands = listOf("Januvia", "Janumet"),
+            brands = listOf("Januvia"),
             purpose = "Blood sugar control",
+        ),
+        DrugInfo(
+            genericName = "Sitagliptin + Metformin HCl",
+            brands = listOf("Janumet", "Janumet XR"),
+            purpose = "Blood sugar control (combo)",
         ),
         DrugInfo(
             genericName = "Linagliptin",
@@ -147,23 +158,63 @@ object DrugCatalog {
         ),
         DrugInfo(
             genericName = "Losartan",
-            brands = listOf("Cozaar", "Sortiva", "Losacar", "Hyzaar"),
+            brands = listOf("Cozaar", "Sortiva", "Losacar"),
             purpose = "Blood pressure & kidney protection",
+            allergyClasses = listOf("ARBs"),
+        ),
+        DrugInfo(
+            genericName = "Losartan + Hydrochlorothiazide",
+            brands = listOf("Hyzaar"),
+            purpose = "Blood pressure control (combo)",
+            allergyClasses = listOf("ARBs", "Sulfa drugs", "Sulfonamides"),
         ),
         DrugInfo(
             genericName = "Valsartan",
-            brands = listOf("Diovan", "Exforge"),
+            brands = listOf("Diovan"),
             purpose = "Blood pressure & heart protection",
+            allergyClasses = listOf("ARBs"),
+        ),
+        DrugInfo(
+            genericName = "Valsartan + Hydrochlorothiazide",
+            brands = listOf("Co-Diovan"),
+            purpose = "Blood pressure control (combo)",
+            allergyClasses = listOf("ARBs", "Sulfa drugs", "Sulfonamides"),
+        ),
+        DrugInfo(
+            genericName = "Amlodipine + Valsartan",
+            brands = listOf("Exforge"),
+            purpose = "Blood pressure control (combo)",
+            allergyClasses = listOf("ARBs"),
         ),
         DrugInfo(
             genericName = "Telmisartan",
-            brands = listOf("Micardis", "Twynsta"),
+            brands = listOf("Micardis"),
             purpose = "Blood pressure control",
+            allergyClasses = listOf("ARBs"),
+        ),
+        DrugInfo(
+            genericName = "Telmisartan + Hydrochlorothiazide",
+            brands = listOf("Micardis Plus"),
+            purpose = "Blood pressure control (combo)",
+            allergyClasses = listOf("ARBs", "Sulfa drugs", "Sulfonamides"),
+        ),
+        DrugInfo(
+            genericName = "Telmisartan + Amlodipine",
+            brands = listOf("Twynsta"),
+            purpose = "Blood pressure control (combo)",
+            allergyClasses = listOf("ARBs"),
         ),
         DrugInfo(
             genericName = "Irbesartan",
             brands = listOf("Avapro", "Aprovel"),
             purpose = "Blood pressure control",
+            allergyClasses = listOf("ARBs"),
+        ),
+        DrugInfo(
+            genericName = "Irbesartan + Hydrochlorothiazide",
+            brands = listOf("Co-Approvel", "CoAprovel"),
+            purpose = "Blood pressure control (combo)",
+            allergyClasses = listOf("ARBs", "Sulfa drugs", "Sulfonamides"),
         ),
         DrugInfo(
             genericName = "Enalapril",
@@ -179,9 +230,15 @@ object DrugCatalog {
         ),
         DrugInfo(
             genericName = "Perindopril",
-            brands = listOf("Coversyl", "Preterax"),
+            brands = listOf("Coversyl"),
             purpose = "Blood pressure & heart protection",
             allergyClasses = listOf("ACE inhibitors"),
+        ),
+        DrugInfo(
+            genericName = "Perindopril + Indapamide",
+            brands = listOf("Preterax", "Coversyl Plus"),
+            purpose = "Blood pressure & heart protection (combo)",
+            allergyClasses = listOf("ACE inhibitors", "Sulfa drugs", "Sulfonamides"),
         ),
         DrugInfo(
             genericName = "Ramipril",
@@ -193,21 +250,25 @@ object DrugCatalog {
             genericName = "Atenolol",
             brands = listOf("Tenormin"),
             purpose = "Heart rate & blood pressure",
+            allergyClasses = listOf("Beta-blockers"),
         ),
         DrugInfo(
             genericName = "Bisoprolol",
             brands = listOf("Concor", "Biso"),
             purpose = "Heart rate & blood pressure",
+            allergyClasses = listOf("Beta-blockers"),
         ),
         DrugInfo(
             genericName = "Metoprolol",
             brands = listOf("Betaloc", "Lopressor", "Toprol"),
             purpose = "Heart rate & blood pressure",
+            allergyClasses = listOf("Beta-blockers"),
         ),
         DrugInfo(
             genericName = "Carvedilol",
             brands = listOf("Dilatrend", "Coreg"),
             purpose = "Heart & blood pressure support",
+            allergyClasses = listOf("Beta-blockers"),
         ),
         DrugInfo(
             genericName = "Furosemide",
@@ -428,19 +489,19 @@ object DrugCatalog {
             genericName = "Amoxicillin",
             brands = listOf("Amoxil"),
             purpose = "Antibiotic (complete full course)",
-            allergyClasses = listOf("Penicillin", "Amoxicillin", "Beta-lactam"),
+            allergyClasses = listOf("Penicillin", "Amoxicillin", "Beta-lactam", "Beta-lactams"),
         ),
         DrugInfo(
             genericName = "Amoxicillin/Clavulanate",
             brands = listOf("Augmentin", "Curam", "Co-Amoxiclav"),
             purpose = "Antibiotic (complete full course)",
-            allergyClasses = listOf("Penicillin", "Amoxicillin", "Beta-lactam"),
+            allergyClasses = listOf("Penicillin", "Amoxicillin", "Beta-lactam", "Beta-lactams"),
         ),
         DrugInfo(
             genericName = "Cephalexin",
             brands = listOf("Keflex", "Cefalexin"),
             purpose = "Antibiotic (complete full course)",
-            allergyClasses = listOf("Cephalosporins", "Beta-lactam"),
+            allergyClasses = listOf("Cephalosporins", "Beta-lactam", "Beta-lactams"),
         ),
         DrugInfo(
             genericName = "Azithromycin",
@@ -476,6 +537,7 @@ object DrugCatalog {
             genericName = "Prednisolone",
             brands = listOf("Deltacortril", "Prednisone"),
             purpose = "Anti-inflammatory steroid",
+            allergyClasses = listOf("Corticosteroids"),
         ),
     )
 
@@ -585,6 +647,15 @@ object DrugCatalog {
         return edits + (a.length - i) + (b.length - j) <= 1
     }
 
+    private fun mergeExternalAllergies(norm: String, curatedAllergies: List<String>): List<String> {
+        val extAllergies = externalRecords[norm]?.allergyClasses
+        if (extAllergies.isNullOrEmpty()) return curatedAllergies
+        val merged = linkedSetOf<String>()
+        merged.addAll(curatedAllergies)
+        merged.addAll(extAllergies)
+        return merged.toList()
+    }
+
     private fun resolveCuratedExact(norm: String): ResolvedDrug? {
         // 1. Exact or leading generic match first.
         for (entry in ENTRIES) {
@@ -594,7 +665,7 @@ object DrugCatalog {
                     genericName = entry.genericName,
                     matchedBrand = "",
                     purpose = entry.purpose,
-                    allergyClasses = entry.allergyClasses,
+                    allergyClasses = mergeExternalAllergies(norm, entry.allergyClasses),
                 )
             }
         }
@@ -610,7 +681,7 @@ object DrugCatalog {
                         genericName = entry.genericName,
                         matchedBrand = keepBrand,
                         purpose = entry.purpose,
-                        allergyClasses = entry.allergyClasses,
+                        allergyClasses = mergeExternalAllergies(norm, entry.allergyClasses),
                     )
                 }
             }

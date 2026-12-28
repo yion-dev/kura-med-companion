@@ -61,6 +61,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -157,7 +159,9 @@ fun TodayTabScreen(
         }
     }
 
-    val bigGreeting = remember(profile.name) { GreetingHelper.fullGreeting(profile.name) }
+    val bigGreeting = remember(profile.name, profile.uiLanguage) {
+        GreetingHelper.localizedGreeting(profile, useUiLanguage = true)
+    }
 
     if (showHistoryDialog) {
         IntakeHistoryDialog(
@@ -256,11 +260,11 @@ fun TodayTabScreen(
                                     shape = CircleShape,
                                     color = tokens.accentCrimson.copy(alpha = 0.18f),
                                     border = BorderStroke(1.dp, tokens.accentCrimson.copy(alpha = 0.65f)),
-                                    modifier = Modifier.heightIn(min = 36.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp),
                                 ) {
                                     Box(
                                         contentAlignment = Alignment.Center,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                                     ) {
                                         Text(
                                             text = strings.verifyNow,
@@ -1157,7 +1161,7 @@ private fun TakenCircleButton(
     large: Boolean,
 ) {
     val tokens = MedAssistThemeTokens.colors
-    val hitSize = if (large) 56.dp else 44.dp
+    val hitSize = if (large) 56.dp else 48.dp
     val ringSize = if (large) 44.dp else 28.dp
     val iconSize = if (large) 20.dp else 15.dp
 
@@ -1168,6 +1172,7 @@ private fun TakenCircleButton(
             .clip(CircleShape)
             .clickable(role = Role.Checkbox, onClick = onClick)
             .semantics {
+                toggleableState = ToggleableState(taken)
                 contentDescription = if (taken) {
                     "Mark $medicineName as not taken"
                 } else {
@@ -1236,7 +1241,7 @@ fun PillsTabScreen(
                     },
                     colors = androidx.compose.material3.ButtonDefaults.buttonColors(
                         containerColor = tokens.accentCrimson,
-                        contentColor = Color.Black,
+                        contentColor = if (tokens.isLight) Color.White else Color.Black,
                     ),
                 ) { Text("Delete") }
             },
@@ -1525,7 +1530,7 @@ fun RoutineTabScreen(
     }
 
     val allReminders = remember(medicines, routineSlots) {
-        DefaultRoutines.buildTodayReminders(medicines, routineSlots, emptySet())
+        DefaultRoutines.buildTodayReminders(medicines, routineSlots, emptySet(), includeDisabled = true)
     }
     val remindersBySlotId = remember(allReminders, routineSlots) {
         routineSlots.associate { slot ->
@@ -1916,10 +1921,10 @@ fun RoutineTabScreen(
                                             editingPillsSlotId = if (isEditingPills) null else slot.id
                                         },
                                         shape = CircleShape,
-                                        color = if (isEditingPills) Color(0xFFF4F3EF) else Color.White.copy(alpha = 0.06f),
+                                        color = if (isEditingPills) tokens.chipSelectedBg else tokens.subtleFill,
                                         border = BorderStroke(
                                             1.dp,
-                                            if (isEditingPills) Color(0xFFF4F3EF) else Color.White.copy(alpha = 0.20f),
+                                            if (isEditingPills) tokens.chipSelectedBg else tokens.hairlineStrong,
                                         ),
                                         modifier = Modifier.heightIn(min = 36.dp),
                                     ) {
@@ -1933,7 +1938,7 @@ fun RoutineTabScreen(
                                                     fontSize = 12.sp,
                                                     fontWeight = FontWeight.Medium,
                                                 ),
-                                                color = if (isEditingPills) Color.Black else tokens.textPrimary,
+                                                color = if (isEditingPills) tokens.chipSelectedFg else tokens.textPrimary,
                                             )
                                         }
                                     }
@@ -2356,7 +2361,7 @@ private fun EmergencyMedicalIdCardDialog(
                     // Identity & Blood Type Hero Card
                     Surface(
                         shape = RoundedCornerShape(22.dp),
-                        color = Color(0xFF14161A),
+                        color = tokens.surfaceCard,
                         border = BorderStroke(1.dp, tokens.accentCrimson.copy(alpha = 0.40f)),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -2547,7 +2552,7 @@ private fun EmergencyMedicalIdCardDialog(
                                                 Text(
                                                     text = "Call",
                                                     style = MaterialTheme.typography.labelLarge,
-                                                    color = Color.Black,
+                                                    color = if (tokens.isLight) Color.White else Color.Black,
                                                 )
                                             }
                                         }
@@ -2576,7 +2581,7 @@ private fun EmergencyMedicalIdCardDialog(
                     // Active Medications Card (critical for paramedics & ER doctors!)
                     Surface(
                         shape = RoundedCornerShape(20.dp),
-                        color = Color(0xFF14161A),
+                        color = tokens.surfaceCard,
                         border = BorderStroke(1.dp, tokens.hairline),
                         modifier = Modifier.fillMaxWidth(),
                     ) {

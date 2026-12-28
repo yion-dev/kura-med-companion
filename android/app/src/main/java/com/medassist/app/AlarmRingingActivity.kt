@@ -1,11 +1,14 @@
 package com.medassist.app
 
 import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
+import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -83,30 +86,73 @@ import java.util.Locale
  */
 class AlarmRingingActivity : ComponentActivity() {
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
-        super.onCreate(savedInstanceState)
-        enableLockScreenWake()
+    private val alarmTitleState = mutableStateOf("Medication Alarm")
+    private val alarmBodyState = mutableStateOf("Time to take your scheduled medicine.")
+    private val slotIdState = mutableStateOf("")
+    private val expectedIdsState = mutableStateOf<List<String>>(emptyList())
+    private val dueMedsState = mutableStateOf<List<Medicine>>(emptyList())
+    private var allMedsSnapshot: List<Medicine> = emptyList()
 
-        val title = intent.getStringExtra(ReminderScheduler.EXTRA_TITLE) ?: "Medication Alarm"
-        val body = intent.getStringExtra(ReminderScheduler.EXTRA_BODY)
+    private val stopReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == MedicationAlarmService.ACTION_ALARM_STOPPED) {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                finish()
+            }
+        }
+    }
+
+    private fun applyAlarmIntent(targetIntent: Intent?) {
+        val title = targetIntent?.getStringExtra(ReminderScheduler.EXTRA_TITLE) ?: "Medication Alarm"
+        val body = targetIntent?.getStringExtra(ReminderScheduler.EXTRA_BODY)
             ?: "Time to take your scheduled medicine."
-        val slotId = intent.getStringExtra(ReminderScheduler.EXTRA_SLOT_ID).orEmpty()
-        val expectedIds = intent.getStringExtra(ReminderScheduler.EXTRA_EXPECTED_MED_IDS)
+        val slotId = targetIntent?.getStringExtra(ReminderScheduler.EXTRA_SLOT_ID).orEmpty()
+        val expectedIds = targetIntent?.getStringExtra(ReminderScheduler.EXTRA_EXPECTED_MED_IDS)
             .orEmpty()
             .split(",")
             .map { it.trim() }
             .filter { it.isNotEmpty() }
 
         val allMeds = AppStore.loadMedicines(this)
-        val dueMeds = if (expectedIds.isNotEmpty()) {
+        allMedsSnapshot = allMeds
+        alarmTitleState.value = title
+        alarmBodyState.value = body
+        slotIdState.value = slotId
+        expectedIdsState.value = expectedIds
+        dueMedsState.value = if (expectedIds.isNotEmpty()) {
             expectedIds.mapNotNull { id -> allMeds.firstOrNull { it.id == id } }
         } else {
             emptyList()
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        applyAlarmIntent(intent)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        enableLockScreenWake()
+        applyAlarmIntent(intent)
+
+        ContextCompat.registerReceiver(
+            this,
+            stopReceiver,
+            IntentFilter(MedicationAlarmService.ACTION_ALARM_STOPPED),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
 
         val userProfile = AppStore.loadProfile(this)
         setContent {
+            val title by alarmTitleState
+            val body by alarmBodyState
+            val slotId by slotIdState
+            val expectedIds by expectedIdsState
+            val dueMeds by dueMedsState
+
             MedAssistTheme(
                 displayMode = userProfile.displayMode,
                 textSize = userProfile.textSize,
@@ -157,7 +203,7 @@ class AlarmRingingActivity : ComponentActivity() {
                         val slots = AppStore.loadRoutineSlots(this)
                         val taken = AppStore.loadTakenToday(this).toMutableSet()
                         var history = AppStore.loadDoseHistory(this)
-                        val todayItems = DefaultRoutines.buildTodayReminders(allMeds, slots, taken)
+                        val todayItems = DefaultRoutines.buildTodayReminders(allMedsSnapshot, slots, taken)
                         val targets = if (dueMeds.isNotEmpty()) {
                             dueMeds.mapNotNull { med ->
                                 todayItems.firstOrNull {
@@ -195,6 +241,15 @@ class AlarmRingingActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onDestroy() {
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        try {
+            unregisterReceiver(stopReceiver)
+        } catch (_: Throwable) {
+        }
+        super.onDestroy()
     }
 
     private fun enableLockScreenWake() {

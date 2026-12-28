@@ -277,6 +277,7 @@ private fun MedAssistAppContent(
     var error by remember { mutableStateOf<String?>(null) }
     var infoBanner by remember { mutableStateOf<String?>(null) }
     var recognizedText by rememberSaveable { mutableStateOf("") }
+    var labelScanNonce by rememberSaveable { mutableStateOf(0) }
     var checkResult by remember { mutableStateOf<PillCheckResult?>(null) }
 
     var ttsReady by remember { mutableStateOf(false) }
@@ -299,25 +300,58 @@ private fun MedAssistAppContent(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
+    fun setTtsLocaleSafe(locale: java.util.Locale) {
+        val result = tts.setLanguage(locale)
+        if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+            tts.setLanguage(java.util.Locale.ENGLISH)
+        }
+    }
+
+    /**
+     * Merges background-recomputed PillPhoto features into the live medicines list without
+     * overwriting concurrent user edits, additions, or deletions.
+     */
+    fun mergeUpgradedPillPhotos(live: List<Medicine>, upgraded: List<Medicine>): List<Medicine> {
+        val upgradedPhotosByMedId = upgraded.associate { med ->
+            med.id to med.pillPhotos.associateBy { it.filePath }
+        }
+        return live.map { liveMed ->
+            val upgradedByPath = upgradedPhotosByMedId[liveMed.id] ?: return@map liveMed
+            var changed = false
+            val mergedPhotos = liveMed.pillPhotos.map { photo ->
+                val newer = upgradedByPath[photo.filePath]
+                if (newer != null && newer.featureVersion > photo.featureVersion) {
+                    changed = true
+                    newer
+                } else {
+                    photo
+                }
+            }
+            if (changed) liveMed.copy(pillPhotos = mergedPhotos) else liveMed
+        }
+    }
+
     LaunchedEffect(ttsReady, profile.language, profile.slowVoice) {
         if (ttsReady) {
-            tts.language = profile.language.locale
+            setTtsLocaleSafe(profile.language.locale)
             tts.setSpeechRate(if (profile.slowVoice) 0.82f else 1.0f)
         }
     }
     LaunchedEffect(Unit) {
+        val initialSnapshot = medicines
         val upgraded = withContext(Dispatchers.Default) {
             DrugCatalog.warmUp(context)
             OnnxPillSegmenter.warmUp(context)
             OnnxPillEmbedder.warmUp(context)
             OnnxImprintRecognizer.warmUp(context)
-            PillMatcher.upgradeLegacyFeaturesIfNeeded(context, medicines)
+            PillMatcher.upgradeLegacyFeaturesIfNeeded(context, initialSnapshot)
         }
         if (upgraded != null) {
-            medicines = upgraded
-            AppStore.saveMedicines(context, upgraded)
+            val merged = mergeUpgradedPillPhotos(medicines, upgraded)
+            medicines = merged
+            AppStore.saveMedicinesAsync(context, merged)
         }
-        ReminderScheduler.syncAlarms(context, upgraded ?: medicines, routineSlots, remindersEnabled, profile.language)
+        ReminderScheduler.syncAlarms(context, medicines, routineSlots, remindersEnabled, profile.language)
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -343,7 +377,7 @@ private fun MedAssistAppContent(
     fun speak(text: String, customProfile: UserProfile = profile, forceSpeak: Boolean = false) {
         if (!forceSpeak && !customProfile.voiceEnabled) return
         if (ttsReady && text.isNotBlank()) {
-            tts.language = customProfile.language.locale
+            setTtsLocaleSafe(customProfile.language.locale)
             tts.setSpeechRate(if (customProfile.slowVoice) 0.82f else 1.0f)
             val params = Bundle().apply {
                 putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, customProfile.voiceVolume.coerceIn(0.2f, 1.0f))
@@ -354,7 +388,7 @@ private fun MedAssistAppContent(
 
     fun updateMedicines(updated: List<Medicine>) {
         medicines = updated
-        AppStore.saveMedicines(context, updated)
+        AppStore.saveMedicinesAsync(context, updated)
         ReminderScheduler.syncAlarms(context, updated, routineSlots, remindersEnabled, profile.language)
     }
 
@@ -492,76 +526,83 @@ private fun MedAssistAppContent(
             val outcome = withContext(Dispatchers.Default) {
                 val bitmap = PillMatcher.loadOrientedBitmap(file, maxDimension = 1440)
                     ?: return@withContext null
-                val quality = PillMatcher.assessQuality(bitmap)
-                val origInput = InputImage.fromBitmap(bitmap, 0)
+                try {
+                    val quality = PillMatcher.assessQuality(bitmap)
+                    val origInput = InputImage.fromBitmap(bitmap, 0)
 
-                val barcodeScanner = PackScannerHelper.createBarcodeScanner()
-                val detectedBarcode = try {
-                    val codes = Tasks.await(barcodeScanner.process(origInput), 1500L, TimeUnit.MILLISECONDS)
-                    PackScannerHelper.extractProductBarcode(codes)
-                } catch (_: Throwable) {
-                    ""
-                } finally {
-                    try {
-                        barcodeScanner.close()
-                    } catch (_: Throwable) {
-                    }
-                }
-
-                val recognizer = OcrRecognizerFactory.create(useChineseOcr)
-                val mergedText = try {
-                    val origText = try {
-                        val r = Tasks.await(recognizer.process(origInput), 4000L, TimeUnit.MILLISECONDS)
-                        r.textBlocks.flatMap { it.lines }.joinToString("\n") { it.text.trim() }.ifBlank { r.text }
+                    val barcodeScanner = PackScannerHelper.createBarcodeScanner()
+                    val detectedBarcode = try {
+                        val codes = Tasks.await(barcodeScanner.process(origInput), 1500L, TimeUnit.MILLISECONDS)
+                        PackScannerHelper.extractProductBarcode(codes)
                     } catch (_: Throwable) {
                         ""
+                    } finally {
+                        try {
+                            barcodeScanner.close()
+                        } catch (_: Throwable) {
+                        }
                     }
-                    val parsedOrig = LabelParser.parse(origText)
-                    val needsGlareFallback = quality.glareRatio > 0.12f ||
-                        origText.length < 24 ||
-                        (parsedOrig.dose.isBlank() && parsedOrig.nameLowConfidence)
-                    if (needsGlareFallback) {
-                        val enhancedBmp = PackScannerHelper.enhanceFoilForOcr(bitmap)
-                        val enhText = try {
-                            val r2 = Tasks.await(
-                                recognizer.process(InputImage.fromBitmap(enhancedBmp, 0)),
-                                4000L,
-                                TimeUnit.MILLISECONDS,
-                            )
-                            r2.textBlocks.flatMap { it.lines }.joinToString("\n") { it.text.trim() }.ifBlank { r2.text }
+
+                    val recognizer = OcrRecognizerFactory.create(useChineseOcr)
+                    val mergedText = try {
+                        val origText = try {
+                            val r = Tasks.await(recognizer.process(origInput), 4000L, TimeUnit.MILLISECONDS)
+                            r.textBlocks.flatMap { it.lines }.joinToString("\n") { it.text.trim() }.ifBlank { r.text }
                         } catch (_: Throwable) {
                             ""
                         }
-                        PackScannerHelper.mergeOcrPassTexts(origText, enhText)
+                        val parsedOrig = LabelParser.parse(origText)
+                        val needsGlareFallback = quality.glareRatio > 0.12f ||
+                            origText.length < 24 ||
+                            (parsedOrig.dose.isBlank() && parsedOrig.nameLowConfidence)
+                        if (needsGlareFallback) {
+                            val enhancedBmp = PackScannerHelper.enhanceFoilForOcr(bitmap)
+                            val enhText = try {
+                                val r2 = Tasks.await(
+                                    recognizer.process(InputImage.fromBitmap(enhancedBmp, 0)),
+                                    4000L,
+                                    TimeUnit.MILLISECONDS,
+                                )
+                                r2.textBlocks.flatMap { it.lines }.joinToString("\n") { it.text.trim() }.ifBlank { r2.text }
+                            } catch (_: Throwable) {
+                                ""
+                            } finally {
+                                if (enhancedBmp !== bitmap && !enhancedBmp.isRecycled) enhancedBmp.recycle()
+                            }
+                            PackScannerHelper.mergeOcrPassTexts(origText, enhText)
+                        } else {
+                            origText
+                        }
+                    } finally {
+                        try {
+                            recognizer.close()
+                        } catch (_: Throwable) {
+                        }
+                    }
+                    val effectiveBarcode = detectedBarcode.ifBlank { liveFallbackBarcode }
+                    val gs1ExpiryLine = PackScannerHelper.parseGs1PharmaBarcode(effectiveBarcode)
+                        ?.takeIf { it.expiryDisplay.isNotBlank() }
+                        ?.let { "EXP ${it.expiryDisplay}" }
+                        .orEmpty()
+                    val textWithGs1Expiry = if (gs1ExpiryLine.isNotBlank() && !mergedText.contains(gs1ExpiryLine, ignoreCase = true)) {
+                        listOf(mergedText.ifBlank { liveFallbackText }, gs1ExpiryLine)
+                            .filter { it.isNotBlank() }
+                            .joinToString("\n")
                     } else {
-                        origText
+                        mergedText.ifBlank { liveFallbackText }
                     }
+                    val normalizedCode = PackScannerHelper.normalizeProductBarcode(effectiveBarcode)
+                    Triple(textWithGs1Expiry, normalizedCode, quality)
                 } finally {
-                    try {
-                        recognizer.close()
-                    } catch (_: Throwable) {
-                    }
+                    if (!bitmap.isRecycled) bitmap.recycle()
                 }
-                val effectiveBarcode = detectedBarcode.ifBlank { liveFallbackBarcode }
-                val gs1ExpiryLine = PackScannerHelper.parseGs1PharmaBarcode(effectiveBarcode)
-                    ?.takeIf { it.expiryDisplay.isNotBlank() }
-                    ?.let { "EXP ${it.expiryDisplay}" }
-                    .orEmpty()
-                val textWithGs1Expiry = if (gs1ExpiryLine.isNotBlank() && !mergedText.contains(gs1ExpiryLine, ignoreCase = true)) {
-                    listOf(mergedText.ifBlank { liveFallbackText }, gs1ExpiryLine)
-                        .filter { it.isNotBlank() }
-                        .joinToString("\n")
-                } else {
-                    mergedText.ifBlank { liveFallbackText }
-                }
-                val normalizedCode = PackScannerHelper.normalizeProductBarcode(effectiveBarcode)
-                Triple(textWithGs1Expiry, normalizedCode, quality)
             }
 
             busyMessage = null
             if (outcome == null) {
                 if (liveFallbackText.isNotBlank()) {
                     recognizedText = liveFallbackText
+                    labelScanNonce += 1
                 } else {
                     error = "Could not open this photo. Please try again."
                 }
@@ -572,6 +613,7 @@ private fun MedAssistAppContent(
             }
             val (structuredText, finalBarcode, _) = outcome
             recognizedText = structuredText
+            labelScanNonce += 1
             if (finalBarcode.isNotBlank()) {
                 capturedPackBarcode = finalBarcode
                 infoBanner = "Barcode linked ($finalBarcode) for instant blister/box checks."
@@ -741,7 +783,7 @@ private fun MedAssistAppContent(
                 return@launch
             }
             result.updatedMedicines?.let { cached ->
-                updateMedicines(cached)
+                updateMedicines(mergeUpgradedPillPhotos(medicines, cached))
             }
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
             checkResult = result
@@ -816,98 +858,104 @@ private fun MedAssistAppContent(
             val outcome = withContext(Dispatchers.Default) {
                 val bitmap = PillMatcher.loadOrientedBitmap(file, maxDimension = 1440)
                     ?: return@withContext null
-                val quality = PillMatcher.assessQuality(bitmap)
-                val origInput = InputImage.fromBitmap(bitmap, 0)
+                try {
+                    val quality = PillMatcher.assessQuality(bitmap)
+                    val origInput = InputImage.fromBitmap(bitmap, 0)
 
-                // Step 1: Deterministic product barcode check first
-                val barcodeScanner = PackScannerHelper.createBarcodeScanner()
-                val detectedBarcode = try {
-                    val codes = Tasks.await(barcodeScanner.process(origInput), 1500L, TimeUnit.MILLISECONDS)
-                    PackScannerHelper.extractProductBarcode(codes)
-                } catch (_: Throwable) {
-                    ""
-                } finally {
-                    try {
-                        barcodeScanner.close()
+                    // Step 1: Deterministic product barcode check first
+                    val barcodeScanner = PackScannerHelper.createBarcodeScanner()
+                    val detectedBarcode = try {
+                        val codes = Tasks.await(barcodeScanner.process(origInput), 1500L, TimeUnit.MILLISECONDS)
+                        PackScannerHelper.extractProductBarcode(codes)
                     } catch (_: Throwable) {
+                        ""
+                    } finally {
+                        try {
+                            barcodeScanner.close()
+                        } catch (_: Throwable) {
+                        }
                     }
-                }
-                val effectiveBarcode = detectedBarcode.ifBlank { liveFallbackBarcode }
-                val barcodeMatch = LabelParser.matchPackBarcode(
-                    rawBarcode = effectiveBarcode,
-                    medicines = currentMedicines,
-                    expectedMedicineIds = expectedIds,
-                    language = lang,
-                )
-                if (barcodeMatch != null) {
-                    return@withContext Triple(barcodeMatch, quality, effectiveBarcode)
-                }
-
-                // Step 2: Original photo OCR (zero regression on matte paper bottles)
-                val recognizer = OcrRecognizerFactory.create(useChineseOcr)
-                val finalMatch = try {
-                    val origText = try {
-                        val ocr = Tasks.await(recognizer.process(origInput), 4000L, TimeUnit.MILLISECONDS)
-                        ocr.textBlocks
-                            .flatMap { it.lines }
-                            .joinToString("\n") { it.text.trim() }
-                            .ifBlank { ocr.text }
-                            .ifBlank { liveFallbackText }
-                    } catch (_: Throwable) {
-                        liveFallbackText
-                    }
-                    val firstMatch = LabelParser.matchBottleOcr(
-                        rawOcrText = origText,
+                    val effectiveBarcode = detectedBarcode.ifBlank { liveFallbackBarcode }
+                    val barcodeMatch = LabelParser.matchPackBarcode(
+                        rawBarcode = effectiveBarcode,
                         medicines = currentMedicines,
                         expectedMedicineIds = expectedIds,
                         language = lang,
                     )
+                    if (barcodeMatch != null) {
+                        return@withContext Triple(barcodeMatch, quality, effectiveBarcode)
+                    }
 
-                    // Step 3: Fallback-only glare-reduced foil OCR pass when shiny foil or missed match
-                    if (firstMatch.status != MatchStatus.MATCH &&
-                        (quality.glareRatio > 0.12f || origText.length < 24 || firstMatch.status == MatchStatus.NO_MATCH)
-                    ) {
-                        val enhancedBmp = PackScannerHelper.enhanceFoilForOcr(bitmap)
-                        val enhText = try {
-                            val ocr2 = Tasks.await(
-                                recognizer.process(InputImage.fromBitmap(enhancedBmp, 0)),
-                                4000L,
-                                TimeUnit.MILLISECONDS,
-                            )
-                            ocr2.textBlocks
+                    // Step 2: Original photo OCR (zero regression on matte paper bottles)
+                    val recognizer = OcrRecognizerFactory.create(useChineseOcr)
+                    val finalMatch = try {
+                        val origText = try {
+                            val ocr = Tasks.await(recognizer.process(origInput), 4000L, TimeUnit.MILLISECONDS)
+                            ocr.textBlocks
                                 .flatMap { it.lines }
                                 .joinToString("\n") { it.text.trim() }
-                                .ifBlank { ocr2.text }
+                                .ifBlank { ocr.text }
+                                .ifBlank { liveFallbackText }
                         } catch (_: Throwable) {
-                            ""
+                            liveFallbackText
                         }
-                        val merged = PackScannerHelper.mergeOcrPassTexts(origText, enhText)
-                        val secondMatch = LabelParser.matchBottleOcr(
-                            rawOcrText = merged,
+                        val firstMatch = LabelParser.matchBottleOcr(
+                            rawOcrText = origText,
                             medicines = currentMedicines,
                             expectedMedicineIds = expectedIds,
                             language = lang,
                         )
-                        val secondTop = secondMatch.candidates.firstOrNull()?.confidence ?: 0f
-                        val firstTop = firstMatch.candidates.firstOrNull()?.confidence ?: 0f
-                        if (secondMatch.status == MatchStatus.MATCH ||
-                            secondMatch.status == MatchStatus.WRONG_MEDICINE ||
-                            secondTop > firstTop
+
+                        // Step 3: Fallback-only glare-reduced foil OCR pass when shiny foil or missed match
+                        if (firstMatch.status != MatchStatus.MATCH &&
+                            (quality.glareRatio > 0.12f || origText.length < 24 || firstMatch.status == MatchStatus.NO_MATCH)
                         ) {
-                            secondMatch
+                            val enhancedBmp = PackScannerHelper.enhanceFoilForOcr(bitmap)
+                            val enhText = try {
+                                val ocr2 = Tasks.await(
+                                    recognizer.process(InputImage.fromBitmap(enhancedBmp, 0)),
+                                    4000L,
+                                    TimeUnit.MILLISECONDS,
+                                )
+                                ocr2.textBlocks
+                                    .flatMap { it.lines }
+                                    .joinToString("\n") { it.text.trim() }
+                                    .ifBlank { ocr2.text }
+                            } catch (_: Throwable) {
+                                ""
+                            } finally {
+                                if (enhancedBmp !== bitmap && !enhancedBmp.isRecycled) enhancedBmp.recycle()
+                            }
+                            val merged = PackScannerHelper.mergeOcrPassTexts(origText, enhText)
+                            val secondMatch = LabelParser.matchBottleOcr(
+                                rawOcrText = merged,
+                                medicines = currentMedicines,
+                                expectedMedicineIds = expectedIds,
+                                language = lang,
+                            )
+                            val secondTop = secondMatch.candidates.firstOrNull()?.confidence ?: 0f
+                            val firstTop = firstMatch.candidates.firstOrNull()?.confidence ?: 0f
+                            if (secondMatch.status == MatchStatus.MATCH ||
+                                secondMatch.status == MatchStatus.WRONG_MEDICINE ||
+                                secondTop > firstTop
+                            ) {
+                                secondMatch
+                            } else {
+                                firstMatch
+                            }
                         } else {
                             firstMatch
                         }
-                    } else {
-                        firstMatch
+                    } finally {
+                        try {
+                            recognizer.close()
+                        } catch (_: Throwable) {
+                        }
                     }
+                    Triple(finalMatch, quality, effectiveBarcode)
                 } finally {
-                    try {
-                        recognizer.close()
-                    } catch (_: Throwable) {
-                    }
+                    if (!bitmap.isRecycled) bitmap.recycle()
                 }
-                Triple(finalMatch, quality, effectiveBarcode)
             }
 
             busyMessage = null
@@ -932,6 +980,9 @@ private fun MedAssistAppContent(
             }
             val spokenText = if (recognizedPack != null) {
                 buildString {
+                    recognizedPack.expiryWarning?.let {
+                        append("$it ")
+                    }
                     val p = recognizedPack.parsed
                     val displayName = if (p.brandName.isNotBlank()) "${p.brandName}, ${p.name}" else p.name
                     append("Not in your saved medicines, but the pack reads $displayName")
@@ -962,6 +1013,7 @@ private fun MedAssistAppContent(
                 checkMethod = CheckMethod.BOTTLE_OCR,
                 spokenSummary = spokenText,
                 recognizedPack = recognizedPack,
+                expiryWarning = bottleMatch.expiryWarning ?: recognizedPack?.expiryWarning,
             )
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
             checkResult = result
@@ -1331,6 +1383,9 @@ private fun MedAssistAppContent(
                     prescriptionPhotoPath = prescriptionPhotoPath,
                     parsedItems = prescriptionParsedItems,
                     defaultSlots = routineSlots,
+                    existingMedicines = medicines,
+                    userAllergies = profile.allergies,
+                    userConditions = profile.conditions,
                     rawText = prescriptionRawText,
                     busyMessage = busyMessage,
                     error = error,
@@ -1459,6 +1514,7 @@ private fun MedAssistAppContent(
                     initialDetectedColor = draftPillColor,
                     hasDraftPillPhoto = draftPillPhoto != null,
                     recognizedText = recognizedText.ifBlank { editingMed?.labelText.orEmpty() },
+                    labelScanNonce = labelScanNonce,
                     routineSlots = routineSlots,
                     busyMessage = busyMessage,
                     error = error,
@@ -1649,6 +1705,8 @@ private fun MedAssistAppContent(
                         showOnboarding = true
                     },
                     onLogoutReset = {
+                        // Cancel all scheduled daily/snooze/test alarms & stop any active alarm service BEFORE wiping prefs!
+                        ReminderScheduler.cancelAllAlarms(context)
                         AppStore.clearAllLocalData(context)
                         medicines = emptyList()
                         onProfileStateChange(UserProfile())
@@ -1663,7 +1721,6 @@ private fun MedAssistAppContent(
                         activeTabName = MainTab.TODAY.name
                         overlayScreen = null
                         showOnboarding = true
-                        ReminderScheduler.syncAlarms(context, emptyList(), DefaultRoutines.DEFAULT_SLOTS, false)
                     },
                     onBack = { overlayScreen = null },
                 )
@@ -1694,9 +1751,10 @@ private fun MedAssistAppContent(
             }
 
             "checking" -> {
+                val tokens = MedAssistThemeTokens.colors
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier.fillMaxSize().background(Color.Black),
+                    modifier = Modifier.fillMaxSize().background(tokens.canvas),
                 ) {
                     AmbientAuraBackground(mood = AuraMood.PILLS)
                     Column(
@@ -1705,14 +1763,14 @@ private fun MedAssistAppContent(
                         modifier = Modifier.padding(32.dp),
                     ) {
                         androidx.compose.material3.CircularProgressIndicator(
-                            color = Color.White,
+                            color = tokens.textPrimary,
                             strokeWidth = 2.dp,
                             modifier = Modifier.size(40.dp),
                         )
                         Text(
                             text = busyMessage ?: "Checking on device...",
                             style = MaterialTheme.typography.titleMedium,
-                            color = MedAssistThemeTokens.colors.textPrimary,
+                            color = tokens.textPrimary,
                         )
                         Text(
                             text = "Running 100% offline",
@@ -1979,22 +2037,36 @@ private fun MedAssistAppContent(
                                         // Routine controls genuinely move & pause alarms and Today reminders!
                                         val timeChanged = prevSlot != null &&
                                             (prevSlot.hour != updatedSlot.hour || prevSlot.minute != updatedSlot.minute)
+                                        val migratedTaken = takenToday.toMutableSet()
+                                        var takenMigrated = false
                                         val syncedMeds = medicines.map { med ->
                                             val currentTimes = med.effectiveReminderTimes(routineSlots)
                                             var changed = false
                                             val updatedTimes = currentTimes.map { rt ->
                                                 if (rt.label.equals(updatedSlot.label, ignoreCase = true)) {
                                                     changed = true
-                                                    rt.copy(
+                                                    val nextRt = rt.copy(
                                                         hour = if (timeChanged) updatedSlot.hour else rt.hour,
                                                         minute = if (timeChanged) updatedSlot.minute else rt.minute,
                                                         enabled = updatedSlot.enabled,
                                                     )
+                                                    if (timeChanged && rt.key != nextRt.key) {
+                                                        val oldKey = "${rt.key}_${med.id}"
+                                                        if (migratedTaken.remove(oldKey)) {
+                                                            migratedTaken.add("${nextRt.key}_${med.id}")
+                                                            takenMigrated = true
+                                                        }
+                                                    }
+                                                    nextRt
                                                 } else {
                                                     rt
                                                 }
                                             }.sortedBy { it.minutesSinceMidnight() }
                                             if (changed) med.copy(reminderTimes = updatedTimes) else med
+                                        }
+                                        if (takenMigrated) {
+                                            takenToday = migratedTaken
+                                            AppStore.saveTakenToday(context, migratedTaken)
                                         }
                                         routineSlots = nextSlots
                                         AppStore.saveRoutineSlots(context, nextSlots)
@@ -2004,7 +2076,14 @@ private fun MedAssistAppContent(
                                         val currentTimes = med.effectiveReminderTimes(routineSlots)
                                         val hasSlot = currentTimes.any { it.label.equals(slotId, ignoreCase = true) }
                                         val nextTimes = if (hasSlot) {
-                                            currentTimes.filterNot { it.label.equals(slotId, ignoreCase = true) }
+                                            val remaining = currentTimes.filterNot { it.label.equals(slotId, ignoreCase = true) }
+                                            if (remaining.isEmpty()) {
+                                                // Prevent removing a medicine's last reminder time (which would snap back to Morning 8:00 AM).
+                                                infoBanner = "${med.name} needs at least one reminder time. Pause the slot switch instead."
+                                                currentTimes
+                                            } else {
+                                                remaining
+                                            }
                                         } else {
                                             (currentTimes + DefaultRoutines.defaultTimeForSlot(slotId, routineSlots))
                                                 .sortedBy { it.minutesSinceMidnight() }
@@ -2022,6 +2101,7 @@ private fun MedAssistAppContent(
                                     },
                                     onUpdateMedicineTime = { med, oldTimeKey, newHour, newMinute ->
                                         val currentTimes = med.effectiveReminderTimes(routineSlots)
+                                        val newTimeKey = "%02d:%02d".format(java.util.Locale.US, newHour.coerceIn(0, 23), newMinute.coerceIn(0, 59))
                                         val updatedTimes = currentTimes.map { rt ->
                                             if (rt.key == oldTimeKey) {
                                                 rt.copy(
@@ -2034,6 +2114,13 @@ private fun MedAssistAppContent(
                                                 rt
                                             }
                                         }.distinctBy { it.key }.sortedBy { it.minutesSinceMidnight() }
+                                        // Preserve takenToday state when moving an already-taken reminder's time so user isn't prompted to double-dose!
+                                        val oldTakenKey = "${oldTimeKey}_${med.id}"
+                                        if (oldTimeKey != newTimeKey && oldTakenKey in takenToday) {
+                                            val migrated = (takenToday - oldTakenKey) + "${newTimeKey}_${med.id}"
+                                            takenToday = migrated
+                                            AppStore.saveTakenToday(context, migrated)
+                                        }
                                         updateMedicines(
                                             medicines.map {
                                                 if (it.id == med.id) {
@@ -2133,6 +2220,7 @@ private fun ReviewMedicineScreen(
     initialDetectedColor: String,
     hasDraftPillPhoto: Boolean,
     recognizedText: String,
+    labelScanNonce: Int = 0,
     routineSlots: List<RoutineSlot>,
     busyMessage: String?,
     error: String?,
@@ -2167,7 +2255,7 @@ private fun ReviewMedicineScreen(
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = tokens.accentCrimson,
-                        contentColor = Color.Black,
+                        contentColor = if (tokens.isLight) Color.White else Color.Black,
                     ),
                 ) { Text("Delete") }
             },
@@ -2238,6 +2326,22 @@ private fun ReviewMedicineScreen(
         return
     }
     var schedule by rememberSaveable(stateKey) { mutableStateOf(existingMedicine?.schedule ?: parsed.schedule) }
+
+    // Refresh form fields when the user retakes a bottle photo in edit mode!
+    var appliedScanNonce by rememberSaveable(stateKey) { mutableStateOf(labelScanNonce) }
+    LaunchedEffect(labelScanNonce, recognizedText) {
+        if (labelScanNonce > appliedScanNonce && recognizedText.isNotBlank()) {
+            appliedScanNonce = labelScanNonce
+            val fresh = LabelParser.parse(recognizedText)
+            if (fresh.name.isNotBlank()) name = fresh.name
+            if (fresh.brandName.isNotBlank()) brandName = fresh.brandName
+            if (fresh.purpose.isNotBlank()) purpose = fresh.purpose
+            if (fresh.dose.isNotBlank()) dose = fresh.dose
+            if (fresh.quantityPerDose.isNotBlank()) quantityPerDose = fresh.quantityPerDose
+            if (fresh.pillType.isNotBlank()) pillType = fresh.pillType
+            if (fresh.schedule.isNotBlank()) schedule = fresh.schedule
+        }
+    }
     var reminderTimes by remember(stateKey) {
         mutableStateOf(
             existingMedicine?.effectiveReminderTimes(routineSlots)
@@ -2291,7 +2395,7 @@ private fun ReviewMedicineScreen(
     if (showDiscardDialog) {
         AlertDialog(
             onDismissRequest = { showDiscardDialog = false },
-            containerColor = Color(0xFF111316),
+            containerColor = tokens.dialogBg,
             titleContentColor = tokens.textPrimary,
             textContentColor = tokens.textSecondary,
             title = { Text("Discard this medicine?", style = MaterialTheme.typography.titleLarge) },
@@ -2314,7 +2418,7 @@ private fun ReviewMedicineScreen(
         )
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    Box(modifier = Modifier.fillMaxSize().background(tokens.canvas)) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -2639,7 +2743,7 @@ private fun ReviewMedicineScreen(
                             Surface(
                                 onClick = { timePickerTargetIndex = idx },
                                 shape = RoundedCornerShape(50),
-                                color = Color(0xFFF4F3EF),
+                                color = tokens.chipSelectedBg,
                                 modifier = Modifier.heightIn(min = 44.dp),
                             ) {
                                 Row(
@@ -2647,14 +2751,14 @@ private fun ReviewMedicineScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier.padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
                                 ) {
-                                    AppIcon(AppIcons.Clock, null, size = 15.dp, tint = Color.Black)
+                                    AppIcon(AppIcons.Clock, null, size = 15.dp, tint = tokens.chipSelectedFg)
                                     Text(
                                         text = "${rt.label} · ${rt.formattedTime()}",
                                         style = MaterialTheme.typography.bodyMedium.copy(
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.Medium,
                                         ),
-                                        color = Color.Black,
+                                        color = tokens.chipSelectedFg,
                                     )
                                     if (reminderTimes.size > 1) {
                                         Box(
@@ -2666,7 +2770,7 @@ private fun ReviewMedicineScreen(
                                                     reminderTimes = reminderTimes.filterIndexed { i, _ -> i != idx }
                                                 },
                                         ) {
-                                            AppIcon(AppIcons.Close, "Remove time", size = 15.dp, tint = Color.Black)
+                                            AppIcon(AppIcons.Close, "Remove time", size = 15.dp, tint = tokens.chipSelectedFg)
                                         }
                                     }
                                 }
@@ -2677,8 +2781,8 @@ private fun ReviewMedicineScreen(
                         Surface(
                             onClick = { timePickerTargetIndex = -1 },
                             shape = RoundedCornerShape(50),
-                            color = Color.Black.copy(alpha = 0.55f),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.34f)),
+                            color = tokens.chipBg,
+                            border = BorderStroke(1.dp, tokens.hairlineStrong),
                             modifier = Modifier.heightIn(min = 44.dp),
                         ) {
                             Row(
@@ -2686,11 +2790,11 @@ private fun ReviewMedicineScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                             ) {
-                                AppIcon(AppIcons.Plus, null, size = 15.dp, tint = Color.White)
+                                AppIcon(AppIcons.Plus, null, size = 15.dp, tint = tokens.textPrimary)
                                 Text(
                                     text = "Custom time",
                                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
-                                    color = Color.White,
+                                    color = tokens.textPrimary,
                                 )
                             }
                         }
@@ -2950,7 +3054,7 @@ private fun EnrollPillScreen(
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = tokens.accentCrimson,
-                        contentColor = Color.Black,
+                        contentColor = if (tokens.isLight) Color.White else Color.Black,
                     ),
                 ) { Text("Delete") }
             },
@@ -3184,7 +3288,7 @@ private fun EnrollPillScreen(
                     photoPendingDelete?.let { targetPhoto ->
                         AlertDialog(
                             onDismissRequest = { photoPendingDelete = null },
-                            containerColor = Color(0xFF111316),
+                            containerColor = tokens.dialogBg,
                             titleContentColor = tokens.textPrimary,
                             textContentColor = tokens.textSecondary,
                             title = { Text("Remove pill photo?", style = MaterialTheme.typography.titleLarge) },
@@ -3235,7 +3339,7 @@ private fun EnrollPillScreen(
                                         Text(
                                             text = photo.imprintText.trim(),
                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                            color = Color.Black,
+                                            color = if (tokens.isLight) Color.White else Color.Black,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                         )
                                     }
@@ -3347,6 +3451,12 @@ private fun PillCheckResultScreen(
     val context = LocalContext.current
     val recognizedPack = result.recognizedPack
     val (mood, statusLabel, accentColor, headline) = when {
+        result.expiryWarning != null && result.status == MatchStatus.MATCH -> VerdictVisuals(
+            mood = AuraMood.NO_MATCH,
+            label = "EXPIRED PACK",
+            accent = tokens.accentCrimson,
+            headline = "DO NOT TAKE · EXPIRED",
+        )
         result.status == MatchStatus.MATCH -> VerdictVisuals(
             mood = AuraMood.MATCH,
             label = "MATCH",
@@ -3470,13 +3580,19 @@ private fun PillCheckResultScreen(
                             )
                         }
                     }
+                    result.expiryWarning?.let { expWarn ->
+                        MinimalNoticeLine(
+                            message = expWarn,
+                            accent = tokens.accentCrimson,
+                        )
+                    }
                     if (result.status == MatchStatus.WRONG_MEDICINE && expectedMedicineNames.isNotEmpty()) {
                         MinimalNoticeLine(
                             message = "Reminder expects: ${expectedMedicineNames.joinToString(", ")}",
                             accent = tokens.accentCrimson,
                         )
                     }
-                    if (result.status != MatchStatus.MATCH) {
+                    if (result.status != MatchStatus.MATCH || result.expiryWarning != null) {
                         Text(
                             text = result.spokenSummary,
                             style = MaterialTheme.typography.bodyLarge,
@@ -3526,6 +3642,12 @@ private fun PillCheckResultScreen(
                                     text = "Label directions: ${p.schedule}",
                                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
                                     color = tokens.textMuted,
+                                )
+                            }
+                            recognizedPack.expiryWarning?.let { expWarn ->
+                                MinimalNoticeLine(
+                                    message = expWarn,
+                                    accent = tokens.accentCrimson,
                                 )
                             }
                             recognizedPack.allergyConflict?.let { allergy ->
@@ -3623,7 +3745,7 @@ private fun PillCheckResultScreen(
                             val barColor = if (cand.medicine.id == result.matchedMedicine?.id) {
                                 tokens.accentSage
                             } else {
-                                Color.White.copy(alpha = 0.55f)
+                                tokens.textMuted
                             }
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(
@@ -3658,7 +3780,7 @@ private fun PillCheckResultScreen(
 
             Spacer(Modifier.height(14.dp))
             val matchedMed = result.matchedMedicine
-            if (result.status == MatchStatus.MATCH && matchedMed != null) {
+            if (result.status == MatchStatus.MATCH && matchedMed != null && result.expiryWarning == null) {
                 if (remainingMedicineNames.isNotEmpty()) {
                     MinimalNoticeLine(
                         message = "${remainingMedicineNames.size} more medicine${if (remainingMedicineNames.size == 1) "" else "s"} left in this reminder · Next: ${remainingMedicineNames.first()}",

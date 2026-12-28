@@ -230,4 +230,29 @@ class SeaDrugCatalogTest {
         assertTrue(summary.contains("Amlodipine (Norvasc)"))
         assertTrue(summary.contains("Sarah Tan"))
     }
+
+    @Test
+    fun comboBrandsPreserveBothIngredientsAndTier1AllergyClassesMatchMedicalCatalog() {
+        val paracetamol = Medicine(id = "1", name = "Paracetamol", dose = "500 mg", schedule = "PRN", labelText = "")
+        val metformin = Medicine(id = "2", name = "Metformin HCl", dose = "500 mg", schedule = "BD", labelText = "")
+        val amlodipine = Medicine(id = "3", name = "Amlodipine", dose = "5 mg", schedule = "OD", labelText = "")
+
+        // Combo drugs must trigger duplicate ingredient warnings on their SECOND ingredient too!
+        assertEquals(paracetamol, DrugCatalog.findDuplicateActiveIngredient("Ultracet", listOf(paracetamol)))
+        assertEquals(metformin, DrugCatalog.findDuplicateActiveIngredient("Janumet", listOf(metformin)))
+        assertEquals(amlodipine, DrugCatalog.findDuplicateActiveIngredient("Exforge", listOf(amlodipine)))
+        assertEquals(amlodipine, DrugCatalog.findDuplicateActiveIngredient("Twynsta", listOf(amlodipine)))
+
+        // Combo drugs with thiazide/indapamide must trigger Sulfa drug allergy warnings!
+        assertEquals("Sulfa drugs", DrugCatalog.findAllergyConflict("Hyzaar", listOf("Sulfa drugs")))
+        assertEquals("Sulfa drugs", DrugCatalog.findAllergyConflict("Preterax", listOf("Sulfa drugs")))
+
+        // Tier-1 single-ingredient drugs must trigger MedicalCatalog class allergies!
+        assertEquals("ARBs", DrugCatalog.findAllergyConflict("Losartan", listOf("ARBs")))
+        assertEquals("Beta-blockers", DrugCatalog.findAllergyConflict("Bisoprolol", listOf("Beta-blockers")))
+        assertEquals("Corticosteroids", DrugCatalog.findAllergyConflict("Prednisolone", listOf("Corticosteroids")))
+        assertEquals("COX-2 inhibitors", DrugCatalog.findAllergyConflict("Celecoxib", listOf("COX-2 inhibitors")))
+        assertEquals("COX-2 inhibitors", DrugCatalog.findAllergyConflict("Etoricoxib", listOf("COX-2 inhibitors")))
+        assertEquals("Beta-lactams", DrugCatalog.findAllergyConflict("Augmentin", listOf("Beta-lactams")))
+    }
 }

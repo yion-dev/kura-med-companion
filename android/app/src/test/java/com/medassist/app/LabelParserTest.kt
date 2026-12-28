@@ -267,4 +267,68 @@ class LabelParserTest {
         assertEquals("NSAIDs", DrugCatalog.findAllergyConflict("Voltaren", listOf("NSAIDs")))
         assertEquals(null, DrugCatalog.findAllergyConflict("Paracetamol", listOf("Penicillin")))
     }
+
+    @Test
+    fun bottleOcrRejectsWrongStrengthAndPreventsSubstringDoseBonus() {
+        val warfarin1mg = Medicine(id = "w1", name = "Warfarin", dose = "1 mg", schedule = "Once daily", labelText = "")
+        val amlo5mg = Medicine(id = "a1", name = "Amlodipine", dose = "5 mg", schedule = "Morning", labelText = "")
+        val levo50mcg = Medicine(id = "l1", name = "Levothyroxine", dose = "50 mcg", schedule = "Morning", labelText = "")
+
+        // Warfarin 5 mg must NEVER confirm MATCH against saved Warfarin 1 mg!
+        val warfarinMismatch = LabelParser.matchBottleOcr(
+            rawOcrText = "WARFARIN 5MG TABLETS\nTake 1 tablet daily",
+            medicines = listOf(warfarin1mg),
+        )
+        assertEquals(MatchStatus.UNCERTAIN, warfarinMismatch.status)
+        assertEquals(null, warfarinMismatch.matchedMedicine)
+        assertTrue(warfarinMismatch.spokenSummary.contains("5 mg", ignoreCase = true))
+
+        // "15 mg" contains substring "5mg" — must NOT falsely confirm saved Amlodipine 5 mg!
+        val amlo15Mismatch = LabelParser.matchBottleOcr(
+            rawOcrText = "AMLODIPINE 15MG TABLETS",
+            medicines = listOf(amlo5mg),
+        )
+        assertEquals(MatchStatus.UNCERTAIN, amlo15Mismatch.status)
+        assertEquals(null, amlo15Mismatch.matchedMedicine)
+
+        // "150 mcg" contains substring "50mcg" — must NOT falsely confirm saved Levothyroxine 50 mcg!
+        val levo150Mismatch = LabelParser.matchBottleOcr(
+            rawOcrText = "LEVOTHYROXINE 150MCG TABLETS",
+            medicines = listOf(levo50mcg),
+        )
+        assertEquals(MatchStatus.UNCERTAIN, levo150Mismatch.status)
+        assertEquals(null, levo150Mismatch.matchedMedicine)
+
+        // Exact matching strength confirms cleanly (including ug/µg equivalence).
+        val levo50Exact = LabelParser.matchBottleOcr(
+            rawOcrText = "LEVOTHYROXINE 50ug TABLETS",
+            medicines = listOf(levo50mcg),
+        )
+        assertEquals(MatchStatus.MATCH, levo50Exact.status)
+        assertEquals(levo50mcg, levo50Exact.matchedMedicine)
+    }
+
+    @Test
+    fun expiredGs1BarcodePropagatesVisualExpiryWarningForBothEnrolledAndUnenrolledPacks() {
+        val today = java.time.LocalDate.of(2026, 12, 29)
+        val expiredGs1 = "(01)08856989000102(17)250315(10)OLD99"
+        val paracap = Medicine(
+            id = "p1",
+            name = "Paracetamol",
+            brandName = "Paracap",
+            dose = "500 mg",
+            schedule = "As needed",
+            labelText = "",
+            barcode = "8856989000102",
+        )
+        val enrolledExpired = LabelParser.matchPackBarcode(expiredGs1, listOf(paracap), today = today)
+        assertTrue(enrolledExpired?.expiryWarning?.contains("15/03/2025") == true)
+
+        val unenrolledExpired = LabelParser.identifyUnenrolledPack(
+            rawOcrText = "PARACAP 500MG TABLET",
+            barcode = expiredGs1,
+            today = today,
+        )
+        assertTrue(unenrolledExpired?.expiryWarning?.contains("15/03/2025") == true)
+    }
 }

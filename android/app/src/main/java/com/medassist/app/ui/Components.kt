@@ -468,6 +468,7 @@ fun WeekdayStripBar(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                     modifier = Modifier
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .then(
                             if (onSelectWeekday != null && isPastOrToday) {
@@ -483,18 +484,19 @@ fun WeekdayStripBar(
                                 Modifier
                             },
                         )
-                        .padding(horizontal = 3.dp, vertical = 2.dp),
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(26.dp)
+                            .size(28.dp)
                             .clip(CircleShape)
                             .background(if (isToday) tokens.textPrimary.copy(alpha = 0.20f) else Color.Transparent),
                     ) {
                         Text(
                             text = letter,
                             style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
                             color = when {
                                 isToday -> tokens.textPrimary
                                 hasLog -> tokens.textPrimary.copy(alpha = 0.88f)
@@ -931,7 +933,7 @@ fun MinimalUnderlineField(
 fun OpenSettingRow(
     label: String,
     value: String = "",
-    onClick: () -> Unit,
+    onClick: (() -> Unit)? = null,
     showChevron: Boolean = true,
 ) {
     val tokens = MedAssistThemeTokens.colors
@@ -940,7 +942,13 @@ fun OpenSettingRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
-                .clickable(role = Role.Button, onClick = onClick)
+                .then(
+                    if (onClick != null) {
+                        Modifier.clickable(role = Role.Button, onClick = onClick)
+                    } else {
+                        Modifier
+                    },
+                )
                 .padding(vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1016,7 +1024,7 @@ fun OpenSingleFieldEditor(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                IconButton(onClick = onCancel, modifier = Modifier.size(44.dp)) {
+                IconButton(onClick = onCancel, modifier = Modifier.size(48.dp)) {
                     AppIcon(
                         icon = AppIcons.Back,
                         contentDescription = "Back",
@@ -1028,7 +1036,7 @@ fun OpenSingleFieldEditor(
                     onClick = { onSave(draft.trim()) },
                     shape = RoundedCornerShape(50),
                     color = if (changed) tokens.pillWhiteBg else tokens.subtleFill,
-                    modifier = Modifier.heightIn(min = 34.dp),
+                    modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,

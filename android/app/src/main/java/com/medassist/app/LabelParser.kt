@@ -33,6 +33,7 @@ data class BottleMatchResult(
     val detectedText: String,
     val spokenSummary: String,
     val candidates: List<BottleCandidateScore> = emptyList(),
+    val expiryWarning: String? = null,
 )
 
 object LabelParser {
@@ -234,6 +235,11 @@ object LabelParser {
         } else {
             ""
         }
+        val expiryWarning = if (gs1?.isExpired == true && gs1.expiryDisplay.isNotBlank()) {
+            "EXPIRED PACK (${gs1.expiryDisplay}) — Do not take without checking with a pharmacist."
+        } else {
+            null
+        }
         val detectedMeta = buildString {
             append("Barcode $norm")
             if (gs1 != null && gs1.expiryDisplay.isNotBlank()) {
@@ -251,6 +257,7 @@ object LabelParser {
                 detectedText = detectedMeta,
                 spokenSummary = expiredPrefix + VoicePhrases.wrongMedicine(language, med.name, expectedNames),
                 candidates = candidates,
+                expiryWarning = expiryWarning,
             )
         }
         val qtyInfo = med.formattedQuantity()
@@ -261,6 +268,7 @@ object LabelParser {
             detectedText = detectedMeta,
             spokenSummary = expiredPrefix + VoicePhrases.matchConfirmed(language, med.name, doseAndQty, med.schedule),
             candidates = candidates,
+            expiryWarning = expiryWarning,
         )
     }
 
@@ -296,7 +304,16 @@ object LabelParser {
         val normWords = normOcr.split(" ").filter { it.isNotBlank() }
         val normWordSet = normWords.toSet()
 
-        data class ScoredMed(val med: Medicine, val score: Float)
+        data class ScoredMed(val med: Medicine, val score: Float, val doseConflict: Boolean)
+
+        val ocrDoses = buildSet {
+            DOSE_REGEX.findAll(rawOcrText).forEach { m ->
+                val norm = normalizeDoseToken(m.value)
+                if (norm.isNotBlank()) add(norm)
+            }
+            val parsedDoseNorm = normalizeDoseToken(parsed.dose)
+            if (parsedDoseNorm.isNotBlank()) add(parsedDoseNorm)
+        }
 
         val scored = medicines.map { med ->
             val aliasCandidates = DrugCatalog.allSearchNames(med)
@@ -335,16 +352,20 @@ object LabelParser {
                 else -> 0f
             }
 
-            val doseNormMed = med.dose.lowercase().replace(" ", "")
-            val doseNormOcr = parsed.dose.lowercase().replace(" ", "")
+            val doseNormMed = normalizeDoseToken(med.dose)
+            val hasExactDoseMatch = doseNormMed.isNotBlank() && doseNormMed in ocrDoses
+            val doseConflict = doseNormMed.isNotBlank() && ocrDoses.isNotEmpty() && !hasExactDoseMatch
             val doseBonus = when {
                 doseNormMed.isBlank() -> 0f
-                doseNormOcr.isNotBlank() && doseNormOcr == doseNormMed -> 0.20f
-                normOcr.replace(" ", "").contains(doseNormMed) -> 0.15f
-                doseNormOcr.isNotBlank() && doseNormOcr != doseNormMed -> -0.25f
+                hasExactDoseMatch -> 0.20f
+                doseConflict -> -0.45f
                 else -> 0f
             }
-            ScoredMed(med, (bestNameScore + foilRepeatBonus + doseBonus).coerceIn(0f, 1.2f))
+            ScoredMed(
+                med = med,
+                score = (bestNameScore + foilRepeatBonus + doseBonus).coerceIn(0f, 1.2f),
+                doseConflict = doseConflict,
+            )
         }.sortedByDescending { it.score }
 
         val top1 = scored[0]
@@ -355,6 +376,16 @@ object LabelParser {
             .map { BottleCandidateScore(it.med, (it.score / 1.2f).coerceIn(0f, 1f)) }
 
         return when {
+            top1.doseConflict && top1.score >= 0.35f -> {
+                val scannedDoseLabel = parsed.dose.ifBlank { ocrDoses.firstOrNull().orEmpty() }
+                BottleMatchResult(
+                    status = MatchStatus.UNCERTAIN,
+                    matchedMedicine = null,
+                    detectedText = rawOcrText,
+                    spokenSummary = "Caution: this pack reads $scannedDoseLabel, which does not match your saved ${top1.med.name} ${top1.med.dose}. Please check the strength before taking it.",
+                    candidates = rankedCandidates,
+                )
+            }
             top1.score < 0.65f -> BottleMatchResult(
                 status = MatchStatus.NO_MATCH,
                 matchedMedicine = null,
@@ -391,6 +422,17 @@ object LabelParser {
         }
     }
 
+    private fun normalizeDoseToken(raw: String): String {
+        val compact = raw.lowercase()
+            .replace("µg", "mcg")
+            .replace("ug", "mcg")
+            .replace(Regex("\\s+"), "")
+            .trim()
+        if (compact.isBlank()) return ""
+        // Normalize "5.0mg" -> "5mg" so equivalent numeric strengths match cleanly.
+        return compact.replace(Regex("(\\d+)\\.0+(?=[a-z%])"), "$1")
+    }
+
     /**
      * When a scanned bottle or blister pack is NOT in the user's saved cabinet (NO_MATCH),
      * identifies it offline via Thai NLEM 2567 + SEA DrugCatalog and runs live allergy and
@@ -402,6 +444,7 @@ object LabelParser {
         savedMedicines: List<Medicine> = emptyList(),
         userAllergies: List<String> = emptyList(),
         userConditions: List<String> = emptyList(),
+        today: java.time.LocalDate = java.time.LocalDate.now(),
     ): RecognizedPackInfo? {
         if (rawOcrText.isBlank()) return null
         val parsed = parse(rawOcrText)
@@ -418,6 +461,12 @@ object LabelParser {
             ?: DrugCatalog.findAllergyConflict(parsed.name, userAllergies, userConditions)
         val duplicateMed = DrugCatalog.findDuplicateActiveIngredient(lookupTerm, savedMedicines)
             ?: DrugCatalog.findDuplicateActiveIngredient(parsed.name, savedMedicines)
+        val gs1 = PackScannerHelper.parseGs1PharmaBarcode(barcode, today = today)
+        val expiryWarning = if (gs1?.isExpired == true && gs1.expiryDisplay.isNotBlank()) {
+            "EXPIRED PACK (${gs1.expiryDisplay}) — Do not take without checking with a pharmacist."
+        } else {
+            null
+        }
 
         return RecognizedPackInfo(
             parsed = parsed,
@@ -425,6 +474,7 @@ object LabelParser {
             barcode = PackScannerHelper.normalizeProductBarcode(barcode),
             allergyConflict = allergyConflict,
             duplicateMedicineName = duplicateMed?.name,
+            expiryWarning = expiryWarning,
         )
     }
 

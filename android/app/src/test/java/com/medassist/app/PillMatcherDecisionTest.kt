@@ -538,4 +538,32 @@ class PillMatcherDecisionTest {
             PillMatcher.decideMatch(listOf(singleConfirmed), usedNeuralModel = true).status,
         )
     }
+
+    @Test
+    fun imprintMatcherRejectsConflictingStrengthsSharingManufacturerPrefixAndSubstrings() {
+        // Different strengths sharing manufacturer code must NEVER match!
+        assertTrue(!PillMatcher.imprintsMatch("APO 500", "APO 10"))
+        assertTrue(!PillMatcher.imprintsMatch("PD 155", "PD 156"))
+        // Substring digits ("50" inside "500", "10" inside "100") must NEVER match!
+        assertTrue(!PillMatcher.imprintsMatch("50", "500"))
+        assertTrue(!PillMatcher.imprintsMatch("M50", "M500"))
+        // Lone manufacturer prefix must NOT grant a +0.10 match bonus against a strength-coded imprint!
+        assertTrue(!PillMatcher.imprintsMatch("APO", "APO 500"))
+        assertTrue(!PillMatcher.imprintsMatch("PFIZER", "PFIZER 100"))
+
+        // True matches (exact, compact, reordered 2-line score stamp, or dosage number on one line) still work!
+        assertTrue(PillMatcher.imprintsMatch("APO 500", "APO 500"))
+        assertTrue(PillMatcher.imprintsMatch("APO 500", "APO500"))
+        assertTrue(PillMatcher.imprintsMatch("500 APO", "APO 500"))
+        assertTrue(PillMatcher.imprintsMatch("500", "APO 500"))
+
+        // Conflicting dosage on same manufacturer gets penalized, whereas brand-only partial stays neutral.
+        val sameStrength = PillMatcher.combineNeuralScore(0.70f, 0.90f, 0.90f, "PD 155", "PD 155")
+        val wrongStrength = PillMatcher.combineNeuralScore(0.70f, 0.90f, 0.90f, "PD 155", "PD 156")
+        val brandOnly = PillMatcher.combineNeuralScore(0.70f, 0.90f, 0.90f, "PFIZER", "PFIZER 100")
+        val noImprint = PillMatcher.combineNeuralScore(0.70f, 0.90f, 0.90f, "", "")
+        assertTrue("Expected PD 155 vs PD 156 ($wrongStrength) < baseline ($noImprint)", wrongStrength < noImprint - 0.10f)
+        assertTrue("Expected PD 155 match ($sameStrength) > wrong strength ($wrongStrength) by >0.20", sameStrength - wrongStrength > 0.20f)
+        assertEquals(noImprint, brandOnly, 1e-4f)
+    }
 }

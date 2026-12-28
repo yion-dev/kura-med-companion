@@ -25,11 +25,14 @@ object ReminderScheduler {
     const val EXTRA_OPEN_CHECK_CAMERA = "open_check_camera"
     const val EXTRA_EXPECTED_MED_IDS = "expected_med_ids"
     const val EXTRA_IS_SNOOZE = "is_snooze"
+    const val EXTRA_SNOOZE_COUNT = "snooze_count"
 
     private const val PREF_SCHEDULED_CODES = "scheduled_alarm_codes"
+    private const val PREF_SNOOZE_CODES = "scheduled_snooze_codes"
     private const val PREFS = "medassist_local"
     private const val SNOOZE_REQUEST_CODE = 4999
     private const val TEST_ALARM_REQUEST_CODE = 4998
+    const val MAX_AUTO_SNOOZES = 3
     const val FALLBACK_ALARM_CHANNEL_ID = "medassist_alarm_fallback"
 
     fun ensureChannel(context: Context) {
@@ -128,6 +131,45 @@ object ReminderScheduler {
     }
 
     /**
+     * Cancels every scheduled daily alarm, snooze alarm, test alarm, and active ringing service.
+     * MUST be called before wiping SharedPreferences on data reset so no ghost alarms remain.
+     */
+    fun cancelAllAlarms(context: Context) {
+        MedicationAlarmService.stopAlarm(context)
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val codes = mutableSetOf<Int>()
+        prefs.getStringSet(PREF_SCHEDULED_CODES, emptySet()).orEmpty()
+            .mapNotNullTo(codes) { it.toIntOrNull() }
+        prefs.getStringSet(PREF_SNOOZE_CODES, emptySet()).orEmpty()
+            .mapNotNullTo(codes) { it.toIntOrNull() }
+        for (legacy in 4000..4009) codes.add(legacy)
+        for (daily in 4100..4130) codes.add(daily)
+        codes.add(SNOOZE_REQUEST_CODE)
+        codes.add(TEST_ALARM_REQUEST_CODE)
+
+        for (reqCode in codes) {
+            val baseIntent = Intent(context, ReminderReceiver::class.java)
+            val existing = PendingIntent.getBroadcast(
+                context,
+                reqCode,
+                baseIntent,
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+            )
+            if (existing != null) {
+                alarmManager.cancel(existing)
+                existing.cancel()
+            }
+        }
+        prefs.edit()
+            .putStringSet(PREF_SCHEDULED_CODES, emptySet())
+            .putStringSet(PREF_SNOOZE_CODES, emptySet())
+            .apply()
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        nm?.cancelAll()
+    }
+
+    /**
      * Schedules exact alarm-clock reminders grouped by each medicine's exact reminder time (HH:mm).
      * Uses AlarmManager.setAlarmClock() when permitted so alarms wake Doze reliably on time,
      * falling back gracefully to setAndAllowWhileIdle() if exact alarm permission is disabled.
@@ -219,7 +261,8 @@ object ReminderScheduler {
                     set(Calendar.MINUTE, bucket.time.minute)
                     set(Calendar.SECOND, 0)
                     set(Calendar.MILLISECOND, 0)
-                    if (!after(now)) {
+                    // 10-second safety guard against early RTC wakeup jitter double-firing the same minute.
+                    if (timeInMillis <= now.timeInMillis + 10_000L) {
                         add(Calendar.DAY_OF_YEAR, 1)
                     }
                 }
@@ -236,22 +279,35 @@ object ReminderScheduler {
         expectedMedIds: List<String>,
         slotId: String,
         delayMinutes: Int = 10,
+        snoozeCount: Int = 1,
     ) {
         ensureChannel(context)
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val cleanTitle = title.replace(Regex("(\\s*\\(Snoozed\\))+\\s*$"), "").trim()
+        val requestCode = if (slotId.isNotBlank()) {
+            5000 + ((slotId.hashCode() and 0x7FFFFFFF) % 500)
+        } else {
+            SNOOZE_REQUEST_CODE
+        }
         val intent = Intent(context, ReminderReceiver::class.java).apply {
             putExtra(EXTRA_SLOT_ID, slotId)
             putExtra(EXTRA_EXPECTED_MED_IDS, expectedMedIds.joinToString(","))
-            putExtra(EXTRA_TITLE, "$title (Snoozed)")
+            putExtra(EXTRA_TITLE, "$cleanTitle (Snoozed)")
             putExtra(EXTRA_BODY, body)
             putExtra(EXTRA_IS_SNOOZE, true)
+            putExtra(EXTRA_SNOOZE_COUNT, snoozeCount)
         }
         val pending = PendingIntent.getBroadcast(
             context,
-            SNOOZE_REQUEST_CODE,
+            requestCode,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val tracked = prefs.getStringSet(PREF_SNOOZE_CODES, emptySet()).orEmpty().toMutableSet()
+        tracked.add(requestCode.toString())
+        prefs.edit().putStringSet(PREF_SNOOZE_CODES, tracked).apply()
+
         val triggerMs = System.currentTimeMillis() + delayMinutes * 60_000L
         scheduleExactOrFallback(context, alarmManager, triggerMs, pending)
     }
@@ -292,6 +348,7 @@ object ReminderScheduler {
         body: String,
         expectedMedIds: List<String> = emptyList(),
         slotId: String = "",
+        snoozeCount: Int = 0,
     ) {
         ensureChannel(context)
         if (AppStore.loadAlarmStyleEnabled(context)) {
@@ -301,8 +358,10 @@ object ReminderScheduler {
                 body = body,
                 slotId = slotId,
                 expectedMedIds = expectedMedIds,
+                snoozeCount = snoozeCount,
             )
         } else {
+            MedicationAlarmService.releaseHandoffWakeLock()
             showNotificationNow(
                 context = context,
                 title = title,
@@ -378,29 +437,24 @@ object ReminderScheduler {
 
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        // Hold a short CPU WakeLock across BroadcastReceiver -> MedicationAlarmService handoff
-        // so deep-sleeping phones never drop back to sleep before the alarm starts ringing.
-        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-        val handoffWakeLock = try {
-            pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "kura:alarm_receiver")?.apply {
-                setReferenceCounted(false)
-                acquire(10_000L)
-            }
-        } catch (_: Throwable) {
-            null
-        }
+        // Hold a CPU WakeLock across the asynchronous BroadcastReceiver -> MedicationAlarmService
+        // handoff; MedicationAlarmService releases it once its own foreground WakeLock is acquired.
+        MedicationAlarmService.acquireHandoffWakeLock(context)
+        var handedOffToService = false
         try {
             val title = intent.getStringExtra(ReminderScheduler.EXTRA_TITLE) ?: "Kura Medication Alarm"
             val body = intent.getStringExtra(ReminderScheduler.EXTRA_BODY)
                 ?: "Time for your scheduled medicine. Tap to scan your pill or bottle in Kura."
             val slotId = intent.getStringExtra(ReminderScheduler.EXTRA_SLOT_ID) ?: "med"
             val isSnooze = intent.getBooleanExtra(ReminderScheduler.EXTRA_IS_SNOOZE, false)
+            val snoozeCount = intent.getIntExtra(ReminderScheduler.EXTRA_SNOOZE_COUNT, 0)
             val expectedMedIds = intent.getStringExtra(ReminderScheduler.EXTRA_EXPECTED_MED_IDS)
                 .orEmpty()
                 .split(",")
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
 
+            handedOffToService = AppStore.loadAlarmStyleEnabled(context)
             // Trigger full alarm (or gentle notification depending on user setting)
             ReminderScheduler.triggerReminderAlert(
                 context = context,
@@ -408,6 +462,7 @@ class ReminderReceiver : BroadcastReceiver() {
                 body = body,
                 expectedMedIds = expectedMedIds,
                 slotId = slotId,
+                snoozeCount = snoozeCount,
             )
 
             // Reschedule tomorrow's exact alarm automatically for daily scheduled reminders.
@@ -418,9 +473,8 @@ class ReminderReceiver : BroadcastReceiver() {
                 ReminderScheduler.syncAlarms(context, medicines, slots, true, profile.language)
             }
         } finally {
-            try {
-                if (handoffWakeLock?.isHeld == true) handoffWakeLock.release()
-            } catch (_: Throwable) {
+            if (!handedOffToService) {
+                MedicationAlarmService.releaseHandoffWakeLock()
             }
         }
     }

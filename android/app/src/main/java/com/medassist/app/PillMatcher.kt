@@ -102,6 +102,7 @@ data class RecognizedPackInfo(
     val barcode: String = "",
     val allergyConflict: String? = null,
     val duplicateMedicineName: String? = null,
+    val expiryWarning: String? = null,
 )
 
 data class PillCheckResult(
@@ -117,6 +118,7 @@ data class PillCheckResult(
     val checkMethod: CheckMethod = if (usedNeuralModel) CheckMethod.NEURAL_PILL else CheckMethod.FALLBACK_PILL,
     val updatedMedicines: List<Medicine>? = null,
     val recognizedPack: RecognizedPackInfo? = null,
+    val expiryWarning: String? = null,
 )
 
 data class MatchDecision(
@@ -219,13 +221,16 @@ object PillMatcher {
         ) ?: return null
 
         val oriented = applyExifOrientation(file, decoded)
+        if (oriented !== decoded && !decoded.isRecycled) decoded.recycle()
         val longest = max(oriented.width, oriented.height)
         if (longest <= maxDimension) return oriented
 
         val scale = maxDimension.toFloat() / longest.toFloat()
         val targetW = max(1, (oriented.width * scale).roundToInt())
         val targetH = max(1, (oriented.height * scale).roundToInt())
-        return Bitmap.createScaledBitmap(oriented, targetW, targetH, true)
+        val scaled = Bitmap.createScaledBitmap(oriented, targetW, targetH, true)
+        if (scaled !== oriented && !oriented.isRecycled) oriented.recycle()
+        return scaled
     }
 
     private fun applyExifOrientation(file: File, bitmap: Bitmap): Bitmap {
@@ -274,6 +279,7 @@ object PillMatcher {
         val h = small.height
         val pixels = IntArray(w * h)
         small.getPixels(pixels, 0, w, 0, 0, w, h)
+        if (small !== bitmap && !small.isRecycled) small.recycle()
 
         val gray = FloatArray(w * h)
         var sumLuma = 0.0
@@ -1775,17 +1781,71 @@ object PillMatcher {
         return prev[b.length]
     }
 
+    private val IMPRINT_DIGIT_RUN_REGEX = Regex("\\d+")
+
+    private fun extractDigitRuns(imprint: String): List<String> =
+        IMPRINT_DIGIT_RUN_REGEX.findAll(imprint).map { it.value }.toList()
+
     internal fun imprintsMatch(queryImprint: String, refImprint: String): Boolean {
         if (queryImprint.length < 2 || refImprint.length < 2) return false
-        val qTokens = queryImprint.split(" ").filter { it.length >= 2 }
-        val rTokens = refImprint.split(" ").filter { it.length >= 2 }
-        if (qTokens.any { qt -> rTokens.any { rt -> imprintTokensEquivalent(qt, rt) } }) {
-            return true
-        }
         val qCompact = queryImprint.replace(" ", "")
         val rCompact = refImprint.replace(" ", "")
-        return imprintTokensEquivalent(qCompact, rCompact) ||
-            queryImprint.contains(refImprint) || refImprint.contains(queryImprint)
+        if (imprintTokensEquivalent(qCompact, rCompact)) return true
+
+        val qTokens = queryImprint.split(" ").filter { it.length >= 2 }
+        val rTokens = refImprint.split(" ").filter { it.length >= 2 }
+        if (qTokens.isEmpty() || rTokens.isEmpty()) return false
+
+        // Safety rule: never match two multi-token/partial imprints that carry conflicting
+        // numeric codes (e.g. "APO 500" vs "APO 10", "PD 155" vs "PD 156"), while only
+        // canonicalizing tokens that actually contain a digit so "APO" doesn't emit a bogus "0".
+        val qDigits = qTokens.filter { it.any(Char::isDigit) }
+            .flatMap { extractDigitRuns(canonicalizeImprintToken(it)) }
+        val rDigits = rTokens.filter { it.any(Char::isDigit) }
+            .flatMap { extractDigitRuns(canonicalizeImprintToken(it)) }
+        if (qDigits.isNotEmpty() && rDigits.isNotEmpty() && qDigits.toSet() != rDigits.toSet()) {
+            return false
+        }
+
+        // Multi-token vs multi-token: require ALL tokens of the shorter imprint to match
+        // (order-invariant for 2-line score stamps, e.g. "APO 500" vs "500 APO"), never just
+        // a shared manufacturer prefix ("APO 500" vs "APO 10").
+        if (qTokens.size >= 2 && rTokens.size >= 2) {
+            val (shorter, longer) = if (qTokens.size <= rTokens.size) qTokens to rTokens else rTokens to qTokens
+            return shorter.all { st -> longer.any { lt -> imprintTokensEquivalent(st, lt) } }
+        }
+
+        // Single-token vs multi-token (camera only read one side of a 2-line imprint):
+        // only allow match when the single token carries the numeric code (if any) rather than
+        // a lone manufacturer prefix like "APO" or "PD" that is shared across strengths.
+        val single = if (qTokens.size == 1) qTokens[0] else rTokens[0]
+        val multi = if (qTokens.size == 1) rTokens else qTokens
+        val multiHasDigits = multi.any { it.any(Char::isDigit) }
+        val singleHasDigits = single.any(Char::isDigit)
+        if (multiHasDigits && !singleHasDigits) {
+            return false
+        }
+        return (single.length >= 3 || singleHasDigits) &&
+            multi.any { mt -> imprintTokensEquivalent(single, mt) }
+    }
+
+    /**
+     * Returns true when a lone manufacturer/brand word (no digits) matches a token inside a
+     * multi-token reference imprint that also contains a dosage number (e.g. "PFIZER" vs "PFIZER 100").
+     * Treated as neutral (no +0.10 bonus, no -0.16 penalty) so it neither boosts the wrong strength
+     * nor self-penalizes when only the brand line was legible.
+     */
+    private fun isPartialBrandOnlyOverlap(queryImprint: String, refImprint: String): Boolean {
+        val qTokens = queryImprint.split(" ").filter { it.length >= 2 }
+        val rTokens = refImprint.split(" ").filter { it.length >= 2 }
+        if ((qTokens.size == 1 && rTokens.size >= 2) || (rTokens.size == 1 && qTokens.size >= 2)) {
+            val single = if (qTokens.size == 1) qTokens[0] else rTokens[0]
+            val multi = if (qTokens.size == 1) rTokens else qTokens
+            if (single.none(Char::isDigit) && multi.any { it.any(Char::isDigit) }) {
+                return multi.any { mt -> imprintTokensEquivalent(single, mt) }
+            }
+        }
+        return false
     }
 
     /**
@@ -1823,7 +1883,12 @@ object PillMatcher {
         if (queryImprint.length >= 2 && refImprint.length >= 2) {
             if (imprintsMatch(queryImprint, refImprint)) {
                 score += 0.10f
-            } else if (penalizeImprintMismatch && queryImprint.length >= 3 && refImprint.length >= 3) {
+            } else if (
+                penalizeImprintMismatch &&
+                queryImprint.length >= 3 &&
+                refImprint.length >= 3 &&
+                !isPartialBrandOnlyOverlap(queryImprint, refImprint)
+            ) {
                 score -= 0.16f
             }
         }
@@ -1877,7 +1942,7 @@ object PillMatcher {
                     penalizeImprintMismatch = allReadableImprintsConflict,
                 )
                 val zVal = if (cohortBank != null && queryCohortStats != null && ref.neuralEmbedding.size == cohortBank.dim) {
-                    cohortBank.computeStats(ref.neuralEmbedding)?.let { refStats ->
+                    cohortBank.computeStatsCached("${ref.filePath}#${ref.featureVersion}", ref.neuralEmbedding)?.let { refStats ->
                         cohortBank.symmetricZScore(nSim, queryCohortStats, refStats)
                     }
                 } else {
@@ -2131,6 +2196,7 @@ object PillMatcher {
         val resized = Bitmap.createScaledBitmap(crop.bitmap, size, size, true)
         val pixels = IntArray(size * size)
         resized.getPixels(pixels, 0, size, 0, 0, size, size)
+        if (resized !== crop.bitmap && !resized.isRecycled) resized.recycle()
         val fgMask = crop.foregroundMask?.takeIf { it.size == size * size }
 
         val hist = FloatArray(HIST_L_BINS * HIST_AB_BINS * HIST_AB_BINS)

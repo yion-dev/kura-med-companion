@@ -685,7 +685,7 @@ fun PillStyleStudioScreen(
     val isSoftgel = draft.pillType.equals("Softgel", ignoreCase = true)
     val hasReferencePhoto = referencePillPhotoPath.isNotBlank() && File(referencePillPhotoPath).isFile
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    Box(modifier = Modifier.fillMaxSize().background(tokens.canvas)) {
         AmbientAuraBackground(mood = AuraMood.PILLS)
 
         Column(
@@ -738,7 +738,7 @@ fun PillStyleStudioScreen(
             // Hero 3D interactive pill stage — pinned at the top so user sees every change LIVE!
             Surface(
                 shape = RoundedCornerShape(24.dp),
-                color = Color.Black.copy(alpha = 0.54f),
+                color = tokens.surfaceCard,
                 border = BorderStroke(1.dp, tokens.hairline),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -813,10 +813,10 @@ fun PillStyleStudioScreen(
                                     draft = draft.copy(pillSize = label)
                                 },
                                 shape = RoundedCornerShape(16.dp),
-                                color = if (isSelected) Color(0xFFF4F3EF) else Color.Black.copy(alpha = 0.55f),
+                                color = if (isSelected) tokens.chipSelectedBg else tokens.chipBg,
                                 border = BorderStroke(
                                     1.dp,
-                                    if (isSelected) Color(0xFFF4F3EF) else Color.White.copy(alpha = 0.24f),
+                                    if (isSelected) tokens.chipSelectedBg else tokens.hairlineStrong,
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
@@ -837,12 +837,12 @@ fun PillStyleStudioScreen(
                                             fontSize = 14.sp,
                                             fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
                                         ),
-                                        color = if (isSelected) Color.Black else tokens.textPrimary,
+                                        color = if (isSelected) tokens.chipSelectedFg else tokens.textPrimary,
                                     )
                                     Text(
                                         text = mm,
                                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                        color = if (isSelected) Color.Black.copy(alpha = 0.65f) else tokens.textMuted,
+                                        color = if (isSelected) tokens.chipSelectedFg.copy(alpha = 0.72f) else tokens.textMuted,
                                     )
                                 }
                             }
@@ -867,10 +867,10 @@ fun PillStyleStudioScreen(
                                         draft = draft.copy(pillShape = shape)
                                     },
                                     shape = CircleShape,
-                                    color = if (isSelected) Color(0xFFF4F3EF) else Color.Black.copy(alpha = 0.55f),
+                                    color = if (isSelected) tokens.chipSelectedBg else tokens.chipBg,
                                     border = BorderStroke(
                                         1.dp,
-                                        if (isSelected) Color(0xFFF4F3EF) else Color.White.copy(alpha = 0.24f),
+                                        if (isSelected) tokens.chipSelectedBg else tokens.hairlineStrong,
                                     ),
                                     modifier = Modifier.heightIn(min = 44.dp),
                                 ) {
@@ -881,7 +881,7 @@ fun PillStyleStudioScreen(
                                     ) {
                                         MiniShapeGlyph(
                                             shapeName = shape,
-                                            tint = if (isSelected) Color.Black else tokens.textPrimary,
+                                            tint = if (isSelected) tokens.chipSelectedFg else tokens.textPrimary,
                                         )
                                         Text(
                                             text = shape,
@@ -889,7 +889,7 @@ fun PillStyleStudioScreen(
                                                 fontSize = 14.sp,
                                                 fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
                                             ),
-                                            color = if (isSelected) Color.Black else tokens.textPrimary,
+                                            color = if (isSelected) tokens.chipSelectedFg else tokens.textPrimary,
                                         )
                                     }
                                 }
@@ -966,10 +966,10 @@ fun PillStyleStudioScreen(
                                     draft = draft.copy(pillSecondaryColor = "")
                                 },
                                 shape = CircleShape,
-                                color = if (isSolid) Color(0xFFF4F3EF) else Color.Black.copy(alpha = 0.55f),
+                                color = if (isSolid) tokens.chipSelectedBg else tokens.chipBg,
                                 border = BorderStroke(
                                     1.dp,
-                                    if (isSolid) Color(0xFFF4F3EF) else Color.White.copy(alpha = 0.28f),
+                                    if (isSolid) tokens.chipSelectedBg else tokens.hairlineStrong,
                                 ),
                                 modifier = Modifier.heightIn(min = 42.dp),
                             ) {
@@ -983,7 +983,7 @@ fun PillStyleStudioScreen(
                                             fontSize = 13.sp,
                                             fontWeight = if (isSolid) FontWeight.Medium else FontWeight.Normal,
                                         ),
-                                        color = if (isSolid) Color.Black else tokens.textPrimary,
+                                        color = if (isSolid) tokens.chipSelectedFg else tokens.textPrimary,
                                     )
                                 }
                             }
@@ -1036,10 +1036,10 @@ fun PillStyleStudioScreen(
                                     draft = draft.copy(pillScored = it)
                                 },
                                 colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.Black,
-                                    checkedTrackColor = Color(0xFFF4F3EF),
+                                    checkedThumbColor = tokens.chipSelectedFg,
+                                    checkedTrackColor = tokens.chipSelectedBg,
                                     uncheckedThumbColor = tokens.textSecondary,
-                                    uncheckedTrackColor = Color.White.copy(alpha = 0.14f),
+                                    uncheckedTrackColor = tokens.subtleFill,
                                 ),
                             )
                         }

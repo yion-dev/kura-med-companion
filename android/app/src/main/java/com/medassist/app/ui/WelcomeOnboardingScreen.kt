@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -263,6 +264,7 @@ private fun WelcomeHeroScreen(
                 ),
                 color = Color(0xFFF7F6F2),
                 textAlign = TextAlign.Center,
+                modifier = Modifier.semantics { contentDescription = "Kura" },
             )
             Text(
                 text = "Voice-first pill care, privately on your phone",
@@ -350,35 +352,41 @@ private fun OnboardingNameStep(
         ) {
             OnboardingStepTopBar(stepLabel = "1 OF 4", onBack = onBack)
 
-            Spacer(Modifier.height(34.dp))
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Spacer(Modifier.height(34.dp))
 
-            Text(
-                text = "What should we call you?",
-                style = MaterialTheme.typography.displaySmall.copy(
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.Normal,
-                ),
-                color = tokens.textPrimary,
-                modifier = Modifier.semantics { heading() },
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "Welcome to Kura. Used for your daily greeting and Medical ID.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = tokens.textSecondary,
-            )
+                Text(
+                    text = "What should we call you?",
+                    style = MaterialTheme.typography.displaySmall.copy(
+                        fontSize = 28.sp,
+                        fontWeight = FontWeight.Normal,
+                    ),
+                    color = tokens.textPrimary,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Welcome to Kura. Used for your daily greeting and Medical ID.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = tokens.textSecondary,
+                )
 
-            Spacer(Modifier.height(32.dp))
+                Spacer(Modifier.height(32.dp))
 
-            MinimalUnderlineField(
-                label = "",
-                value = name,
-                onValueChange = onNameChange,
-                placeholder = "Your name (e.g. Alex)",
-                helper = strings.storedPrivately,
-            )
-
-            Spacer(Modifier.weight(1f))
+                MinimalUnderlineField(
+                    label = "",
+                    value = name,
+                    onValueChange = onNameChange,
+                    placeholder = "Your name (e.g. Alex)",
+                    helper = strings.storedPrivately,
+                )
+                Spacer(Modifier.height(24.dp))
+            }
 
             PrimaryWhitePillButton(
                 text = strings.continueBtn,

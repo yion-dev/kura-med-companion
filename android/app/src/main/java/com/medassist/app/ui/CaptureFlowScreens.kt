@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -43,6 +44,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.medassist.app.DefaultRoutines
+import com.medassist.app.DrugCatalog
+import com.medassist.app.Medicine
 import com.medassist.app.MedicineReminderTime
 import com.medassist.app.ParsedLabel
 import com.medassist.app.RoutineSlot
@@ -69,7 +72,7 @@ fun PhotoGuideScreen(
 ) {
     val tokens = MedAssistThemeTokens.colors
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    Box(modifier = Modifier.fillMaxSize().background(tokens.canvas)) {
         AmbientAuraBackground(mood = mood)
 
         Column(
@@ -116,20 +119,20 @@ fun PhotoGuideScreen(
                         modifier = Modifier
                             .size(168.dp)
                             .clip(RoundedCornerShape(28.dp))
-                            .background(Color.White.copy(alpha = 0.04f))
-                            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(28.dp)),
+                            .background(tokens.surfaceCard)
+                            .border(1.dp, tokens.hairlineStrong, RoundedCornerShape(28.dp)),
                     ) {
                         AppIcon(
                             icon = AppIcons.Frame,
                             contentDescription = null,
                             size = 112.dp,
-                            tint = Color.White.copy(alpha = 0.20f),
+                            tint = tokens.textMuted.copy(alpha = 0.35f),
                         )
                         AppIcon(
                             icon = centerIcon,
                             contentDescription = null,
                             size = 44.dp,
-                            tint = Color.White,
+                            tint = tokens.textPrimary,
                         )
                     }
                 }
@@ -214,7 +217,7 @@ fun BottleExtractedSummaryScreen(
 ) {
     val tokens = MedAssistThemeTokens.colors
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    Box(modifier = Modifier.fillMaxSize().background(tokens.canvas)) {
         AmbientAuraBackground(mood = AuraMood.AFTERNOON)
 
         Column(
@@ -375,6 +378,9 @@ fun PrescriptionImportScreen(
     prescriptionPhotoPath: String,
     parsedItems: List<ParsedLabel>,
     defaultSlots: List<RoutineSlot>,
+    existingMedicines: List<Medicine> = emptyList(),
+    userAllergies: List<String> = emptyList(),
+    userConditions: List<String> = emptyList(),
     rawText: String,
     busyMessage: String?,
     error: String?,
@@ -411,6 +417,7 @@ fun PrescriptionImportScreen(
     // Track (itemIndex, timeIndex) when editing a specific medication's reminder time.
     var editingTimeTarget by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var editingDraftIndex by remember { mutableStateOf<Int?>(null) }
+    var showAllergyConfirmDialog by remember { mutableStateOf(false) }
 
     editingTimeTarget?.let { (itemIdx, timeIdx) ->
         val item = drafts.getOrNull(itemIdx)
@@ -437,8 +444,52 @@ fun PrescriptionImportScreen(
     }
 
     val selectedItems = drafts.filter { it.selected && it.name.isNotBlank() }
+    val selectedAllergyConflicts = selectedItems.mapNotNull { item ->
+        val conflict = DrugCatalog.findAllergyConflict(item.name, userAllergies, userConditions)
+            ?: item.brandName.takeIf { it.isNotBlank() }?.let { DrugCatalog.findAllergyConflict(it, userAllergies, userConditions) }
+        conflict?.let { item.name to it }
+    }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    if (showAllergyConfirmDialog && selectedAllergyConflicts.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { showAllergyConfirmDialog = false },
+            containerColor = tokens.dialogBg,
+            title = {
+                Text(
+                    text = "Allergy safety check",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = tokens.accentCrimson,
+                )
+            },
+            text = {
+                val lines = selectedAllergyConflicts.joinToString("\n") { (medName, allergy) ->
+                    "• $medName conflicts with your $allergy alert"
+                }
+                Text(
+                    text = "$lines\n\nPlease confirm with your doctor or pharmacist before saving these medicines.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = tokens.textPrimary,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showAllergyConfirmDialog = false
+                        onSaveAll(selectedItems)
+                    },
+                ) {
+                    Text("Save anyway", color = tokens.accentCrimson)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAllergyConfirmDialog = false }) {
+                    Text("Review list", color = tokens.textPrimary)
+                }
+            },
+        )
+    }
+
+    Box(modifier = Modifier.fillMaxSize().background(tokens.canvas)) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -520,13 +571,35 @@ fun PrescriptionImportScreen(
                     )
 
                     drafts.forEachIndexed { idx, item ->
+                        val allergyConflict = remember(item.name, item.brandName, userAllergies, userConditions) {
+                            DrugCatalog.findAllergyConflict(item.name, userAllergies, userConditions)
+                                ?: item.brandName.takeIf { it.isNotBlank() }
+                                    ?.let { DrugCatalog.findAllergyConflict(it, userAllergies, userConditions) }
+                        }
+                        val dupSaved = remember(item.name, existingMedicines) {
+                            DrugCatalog.findDuplicateActiveIngredient(item.name, existingMedicines)?.name
+                        }
+                        val dupSibling = remember(item.name, idx, drafts.toList()) {
+                            val myIngredients = DrugCatalog.activeIngredients(item.name)
+                            if (myIngredients.isEmpty()) {
+                                null
+                            } else {
+                                drafts.withIndex().firstOrNull { (otherIdx, other) ->
+                                    otherIdx != idx && other.selected && other.name.isNotBlank() &&
+                                        myIngredients.intersect(DrugCatalog.activeIngredients(other.name)).isNotEmpty()
+                                }?.value?.name
+                            }
+                        }
+                        val cardBorder = when {
+                            allergyConflict != null && item.selected -> tokens.accentCrimson.copy(alpha = 0.75f)
+                            (dupSaved != null || dupSibling != null) && item.selected -> tokens.accentAmber.copy(alpha = 0.65f)
+                            item.selected -> tokens.hairlineStrong
+                            else -> tokens.hairline
+                        }
                         Surface(
                             shape = RoundedCornerShape(18.dp),
-                            color = if (item.selected) Color.White.copy(alpha = 0.05f) else Color.White.copy(alpha = 0.02f),
-                            border = BorderStroke(
-                                1.dp,
-                                if (item.selected) Color.White.copy(alpha = 0.24f) else tokens.hairline,
-                            ),
+                            color = if (item.selected) tokens.surfaceCard else tokens.subtleFill,
+                            border = BorderStroke(1.dp, cardBorder),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(
@@ -582,17 +655,36 @@ fun PrescriptionImportScreen(
                                         Surface(
                                             onClick = { drafts[idx] = item.copy(selected = !item.selected) },
                                             shape = CircleShape,
-                                            color = if (item.selected) Color(0xFFF4F3EF) else Color.Transparent,
-                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.4f)),
-                                            modifier = Modifier.size(34.dp),
+                                            color = if (item.selected) tokens.chipSelectedBg else Color.Transparent,
+                                            border = BorderStroke(1.dp, tokens.hairlineStrong),
+                                            modifier = Modifier.size(48.dp),
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
                                                 if (item.selected) {
-                                                    AppIcon(AppIcons.Check, "Selected", size = 16.dp, tint = Color.Black)
+                                                    AppIcon(AppIcons.Check, "Selected", size = 18.dp, tint = tokens.chipSelectedFg)
                                                 }
                                             }
                                         }
                                     }
+                                }
+
+                                allergyConflict?.let { conflict ->
+                                    MinimalNoticeLine(
+                                        message = "Allergy alert: conflicts with your $conflict Medical ID.",
+                                        accent = tokens.accentCrimson,
+                                    )
+                                }
+                                dupSaved?.let { savedName ->
+                                    MinimalNoticeLine(
+                                        message = "Duplicate ingredient: shares an active ingredient with your saved $savedName.",
+                                        accent = tokens.accentAmber,
+                                    )
+                                }
+                                if (dupSaved == null && dupSibling != null) {
+                                    MinimalNoticeLine(
+                                        message = "Duplicate on prescription: shares an active ingredient with $dupSibling.",
+                                        accent = tokens.accentAmber,
+                                    )
                                 }
 
                                 // Inline editor so misread OCR names, doses, or pill counts can be fixed BEFORE saving!
@@ -646,7 +738,7 @@ fun PrescriptionImportScreen(
                                         Surface(
                                             onClick = { editingTimeTarget = idx to tIdx },
                                             shape = RoundedCornerShape(50),
-                                            color = Color(0xFFF4F3EF),
+                                            color = tokens.chipSelectedBg,
                                             modifier = Modifier.heightIn(min = 38.dp),
                                         ) {
                                             Row(
@@ -654,14 +746,14 @@ fun PrescriptionImportScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                                             ) {
-                                                AppIcon(AppIcons.Clock, null, size = 14.dp, tint = Color.Black)
+                                                AppIcon(AppIcons.Clock, null, size = 14.dp, tint = tokens.chipSelectedFg)
                                                 Text(
                                                     text = "${rt.label} · ${rt.formattedTime()}",
                                                     style = MaterialTheme.typography.bodyMedium.copy(
                                                         fontSize = 13.sp,
                                                         fontWeight = FontWeight.Medium,
                                                     ),
-                                                    color = Color.Black,
+                                                    color = tokens.chipSelectedFg,
                                                 )
                                             }
                                         }
@@ -691,7 +783,13 @@ fun PrescriptionImportScreen(
                     "Save ${selectedItems.size} medicine${if (selectedItems.size == 1) "" else "s"}"
                 },
                 enabled = selectedItems.isNotEmpty() && busyMessage == null,
-                onClick = { onSaveAll(selectedItems) },
+                onClick = {
+                    if (selectedAllergyConflicts.isNotEmpty()) {
+                        showAllergyConfirmDialog = true
+                    } else {
+                        onSaveAll(selectedItems)
+                    }
+                },
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(4.dp))

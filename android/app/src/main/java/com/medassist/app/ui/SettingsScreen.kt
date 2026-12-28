@@ -50,6 +50,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +61,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -204,7 +208,7 @@ fun SettingsScreen(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.88f))
+                    .background(tokens.canvas.copy(alpha = 0.94f))
                     .clickable(onClick = { showLogoutConfirm = false })
                     .padding(horizontal = 32.dp),
             ) {
@@ -486,7 +490,7 @@ fun HealthProfileEditorScreen(
                 },
                 onDone = { subPicker = null },
             )
-            else -> Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+            else -> Box(modifier = Modifier.fillMaxSize().background(tokens.canvas)) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -673,7 +677,7 @@ private fun SearchableTagPickerScreen(
         onUpdate(next)
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    Box(modifier = Modifier.fillMaxSize().background(tokens.canvas)) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -869,7 +873,7 @@ fun NotificationsFeedScreen(
         )
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    Box(modifier = Modifier.fillMaxSize().background(tokens.canvas)) {
         AmbientAuraBackground(mood = AuraMood.AFTERNOON)
 
         Column(
@@ -919,7 +923,7 @@ fun NotificationsFeedScreen(
                                     modifier = Modifier
                                         .size(40.dp)
                                         .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = 0.06f))
+                                        .background(tokens.subtleFill)
                                         .border(1.dp, tokens.hairline, CircleShape),
                                 ) {
                                     AppIcon(
@@ -1351,7 +1355,7 @@ private fun DisplayAccessibilitySettingsSubScreen(
                     onSelect = { chosen ->
                         val nextLang = AppLanguage.entries.firstOrNull { it.nativeLabel == chosen }
                             ?: AppLanguage.ENGLISH
-                        onUpdateProfile(profile.copy(uiLanguage = nextLang))
+                        onUpdateProfile(profile.copy(uiLanguage = nextLang, language = nextLang))
                     },
                 )
             }
@@ -1413,18 +1417,35 @@ private fun NotificationsSettingsSubScreen(
 ) {
     val tokens = MedAssistThemeTokens.colors
     val context = LocalContext.current
-    val exactAlarmsAllowed = remember(context) { com.medassist.app.ReminderScheduler.canUseExactAlarms(context) }
-    val fullScreenAllowed = remember(context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.canUseFullScreenIntent()
-        } else {
-            true
-        }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    fun checkFullScreen(): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.canUseFullScreenIntent()
+    } else {
+        true
     }
-    val batteryUnrestricted = remember(context) {
+    fun checkBattery(): Boolean {
         val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-        pm?.isIgnoringBatteryOptimizations(context.packageName) ?: true
+        return pm?.isIgnoringBatteryOptimizations(context.packageName) ?: true
+    }
+
+    var exactAlarmsAllowed by remember(context) {
+        mutableStateOf(com.medassist.app.ReminderScheduler.canUseExactAlarms(context))
+    }
+    var fullScreenAllowed by remember(context) { mutableStateOf(checkFullScreen()) }
+    var batteryUnrestricted by remember(context) { mutableStateOf(checkBattery()) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                exactAlarmsAllowed = com.medassist.app.ReminderScheduler.canUseExactAlarms(context)
+                fullScreenAllowed = checkFullScreen()
+                batteryUnrestricted = checkBattery()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     Column(
@@ -1729,46 +1750,52 @@ private fun PrivacyAiSettingsSubScreen(
             .padding(horizontal = 22.dp, vertical = 12.dp),
     ) {
         CenteredDetailHeader(title = "AI & Storage", onBack = onBack)
-        Spacer(Modifier.height(16.dp))
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(top = 16.dp, bottom = 24.dp),
+        ) {
+            OpenSettingRow(
+                label = "Pill matcher",
+                value = when {
+                    OnnxPillEmbedder.isEnsembleAvailable -> "MobileNetV3 v6 + DINOv2-Small INT8"
+                    OnnxPillEmbedder.isAvailable -> "MobileNetV3-Large v6 ONNX"
+                    else -> "CIE Lab Fallback"
+                },
+                onClick = null,
+                showChevron = false,
+            )
+            OpenSettingRow(
+                label = "Pill segmenter",
+                value = if (OnnxPillSegmenter.isAvailable) "Neural ASPP-FPN (${OnnxPillSegmenter.currentInputSize}px)" else "CIE Lab + Sobel",
+                onClick = null,
+                showChevron = false,
+            )
+            OpenSettingRow(
+                label = "Imprint OCR",
+                value = if (OnnxImprintRecognizer.isAvailable) "PP-OCRv4 ONNX + ML Kit" else "ML Kit (Latin)",
+                onClick = null,
+                showChevron = false,
+            )
+            OpenSettingRow(
+                label = "Label reader",
+                value = if (profile.chineseOcrEnabled) "ML Kit (Chinese + Latin)" else "ML Kit (Latin)",
+                onClick = null,
+                showChevron = false,
+            )
+            OpenSettingRow(label = "Saved medicines", value = "$medicineCount", onClick = null, showChevron = false)
+            OpenSettingRow(label = "Enrolled pill photos", value = "$enrolledPhotoCount", onClick = null, showChevron = false)
+            OpenSettingRow(label = "Cloud upload", value = "Disabled (Local only)", onClick = null, showChevron = false)
 
-        OpenSettingRow(
-            label = "Pill matcher",
-            value = when {
-                OnnxPillEmbedder.isEnsembleAvailable -> "MobileNetV3 v6 + DINOv2-Small INT8"
-                OnnxPillEmbedder.isAvailable -> "MobileNetV3-Large v6 ONNX"
-                else -> "CIE Lab Fallback"
-            },
-            onClick = {},
-            showChevron = false,
-        )
-        OpenSettingRow(
-            label = "Pill segmenter",
-            value = if (OnnxPillSegmenter.isAvailable) "Neural ASPP-FPN (${OnnxPillSegmenter.currentInputSize}px)" else "CIE Lab + Sobel",
-            onClick = {},
-            showChevron = false,
-        )
-        OpenSettingRow(
-            label = "Imprint OCR",
-            value = if (OnnxImprintRecognizer.isAvailable) "PP-OCRv4 ONNX + ML Kit" else "ML Kit (Latin)",
-            onClick = {},
-            showChevron = false,
-        )
-        OpenSettingRow(
-            label = "Label reader",
-            value = if (profile.chineseOcrEnabled) "ML Kit (Chinese + Latin)" else "ML Kit (Latin)",
-            onClick = {},
-            showChevron = false,
-        )
-        OpenSettingRow(label = "Saved medicines", value = "$medicineCount", onClick = {}, showChevron = false)
-        OpenSettingRow(label = "Enrolled pill photos", value = "$enrolledPhotoCount", onClick = {}, showChevron = false)
-        OpenSettingRow(label = "Cloud upload", value = "Disabled (Local only)", onClick = {}, showChevron = false)
-
-        Spacer(Modifier.height(20.dp))
-        Text(
-            text = "All prescriptions, health details, and pill photos stay strictly on this device.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = tokens.textMuted,
-        )
+            Spacer(Modifier.height(20.dp))
+            Text(
+                text = "All prescriptions, health details, and pill photos stay strictly on this device.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = tokens.textMuted,
+            )
+        }
     }
 }
 

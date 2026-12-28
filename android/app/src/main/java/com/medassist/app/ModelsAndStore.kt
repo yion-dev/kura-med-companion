@@ -179,6 +179,7 @@ data class DoseLogEntry(
     val dose: String,
     val slotLabel: String,
     val timestampMs: Long,
+    val slotKey: String = "",
 )
 
 data class UserMedicationStats(
@@ -449,10 +450,12 @@ object DefaultRoutines {
         medicines: List<Medicine>,
         slots: List<RoutineSlot>,
         takenKeys: Set<String>,
+        includeDisabled: Boolean = false,
     ): List<TodayReminderItem> {
         val items = mutableListOf<TodayReminderItem>()
         for (med in medicines) {
-            val times = med.effectiveReminderTimes(slots).filter { it.enabled }
+            val allTimes = med.effectiveReminderTimes(slots)
+            val times = if (includeDisabled) allTimes else allTimes.filter { it.enabled }
             for (rt in times) {
                 val slot = rt.toRoutineSlot()
                 val key = "${rt.key}_${med.id}"
@@ -505,10 +508,11 @@ object GreetingHelper {
         return if (clean.isEmpty()) prefix else "$prefix, $clean"
     }
 
-    fun localizedGreeting(profile: UserProfile): String {
+    fun localizedGreeting(profile: UserProfile, useUiLanguage: Boolean = false): String {
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         val clean = profile.name.trim()
-        return when (profile.language) {
+        val lang = if (useUiLanguage) profile.uiLanguage else profile.language
+        return when (lang) {
             AppLanguage.ENGLISH -> fullGreeting(clean, hour)
             AppLanguage.MANDARIN -> {
                 val p = when (hour) {
@@ -554,34 +558,20 @@ object AppStore {
     private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
     private const val MAX_DOSE_HISTORY = 200
 
+    private val medicinesFileLock = Any()
+    private val ioExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "kura-store-io").apply { isDaemon = true }
+    }
+
     private fun todayDateKey(): String =
         SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
     private fun medicinesFile(context: Context): File = File(context.filesDir, MEDICINES_FILE)
+    private fun medicinesBackupFile(context: Context): File = File(context.filesDir, "$MEDICINES_FILE.bak")
 
-    fun loadMedicines(context: Context): List<Medicine> = runCatching {
-        val file = medicinesFile(context)
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val raw = when {
-            file.isFile -> file.readText()
-            else -> {
-                // One-time transparent migration out of SharedPreferences XML into private file storage.
-                val legacy = prefs.getString(KEY_MEDICINES, null)
-                if (!legacy.isNullOrBlank()) {
-                    try {
-                        file.writeText(legacy)
-                        prefs.edit().remove(KEY_MEDICINES).apply()
-                    } catch (_: Exception) {
-                        // Keep legacy prefs if file migration fails.
-                    }
-                    legacy
-                } else {
-                    "[]"
-                }
-            }
-        }
+    private fun parseMedicinesJson(raw: String): List<Medicine> {
         val array = JSONArray(raw)
-        (0 until array.length()).map { index ->
+        return (0 until array.length()).map { index ->
             val item = array.getJSONObject(index)
             val photosJson = item.optJSONArray("pillPhotos")
             val photos = if (photosJson != null) {
@@ -649,9 +639,51 @@ object AppStore {
                 barcode = item.optString("barcode", ""),
             )
         }
-    }.getOrDefault(emptyList())
+    }
 
-    fun saveMedicines(context: Context, medicines: List<Medicine>) {
+    fun loadMedicines(context: Context): List<Medicine> = synchronized(medicinesFileLock) {
+        val file = medicinesFile(context)
+        val backup = medicinesBackupFile(context)
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val primaryRaw = when {
+            file.isFile -> runCatching { file.readText() }.getOrNull()
+            else -> {
+                // One-time transparent migration out of SharedPreferences XML into private file storage.
+                val legacy = prefs.getString(KEY_MEDICINES, null)
+                if (!legacy.isNullOrBlank()) {
+                    try {
+                        file.writeText(legacy)
+                        prefs.edit().remove(KEY_MEDICINES).apply()
+                    } catch (_: Exception) {
+                        // Keep legacy prefs if file migration fails.
+                    }
+                    legacy
+                } else {
+                    "[]"
+                }
+            }
+        }
+        if (primaryRaw != null) {
+            val parsed = runCatching { parseMedicinesJson(primaryRaw) }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        // Automatic recovery from backup if primary medicines.json was corrupted by a power loss.
+        if (backup.isFile) {
+            val recovered = runCatching { parseMedicinesJson(backup.readText()) }.getOrNull()
+            if (recovered != null) return recovered
+        }
+        return emptyList()
+    }
+
+    fun saveMedicinesAsync(context: Context, medicines: List<Medicine>) {
+        val appContext = context.applicationContext
+        val snapshot = medicines.toList()
+        ioExecutor.execute {
+            saveMedicines(appContext, snapshot)
+        }
+    }
+
+    fun saveMedicines(context: Context, medicines: List<Medicine>) = synchronized(medicinesFileLock) {
         val array = JSONArray()
         medicines.forEach { medicine ->
             val photosArray = JSONArray()
@@ -702,11 +734,19 @@ object AppStore {
                     .put("pillPhotos", photosArray),
             )
         }
+        val payload = array.toString()
         val file = medicinesFile(context)
+        val backup = medicinesBackupFile(context)
         val tmp = File(context.filesDir, "$MEDICINES_FILE.tmp")
-        tmp.writeText(array.toString())
+        tmp.writeText(payload)
+        if (file.isFile && file.length() > 2) {
+            try {
+                file.copyTo(backup, overwrite = true)
+            } catch (_: Throwable) {
+            }
+        }
         if (!tmp.renameTo(file)) {
-            file.writeText(array.toString())
+            file.writeText(payload)
             tmp.delete()
         }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -763,13 +803,15 @@ object AppStore {
             .apply()
     }
 
-    fun clearAllLocalData(context: Context) {
+    fun clearAllLocalData(context: Context) = synchronized(medicinesFileLock) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
         medicinesFile(context).delete()
+        medicinesBackupFile(context).delete()
         File(context.filesDir, "$MEDICINES_FILE.tmp").delete()
         File(context.filesDir, "pill-photos").deleteRecursively()
         File(context.filesDir, "label-photos").deleteRecursively()
         File(context.cacheDir, "pill-checks").deleteRecursively()
+        File(context.cacheDir, "label-photos").deleteRecursively()
     }
 
     private fun readStringList(obj: JSONObject, key: String): List<String> {
@@ -869,6 +911,7 @@ object AppStore {
                 dose = o.optString("dose", ""),
                 slotLabel = o.optString("slotLabel", ""),
                 timestampMs = ts,
+                slotKey = o.optString("slotKey", ""),
             )
         }.sortedByDescending { it.timestampMs }
     }.getOrDefault(emptyList())
@@ -883,7 +926,8 @@ object AppStore {
                     .put("medicineName", entry.medicineName)
                     .put("dose", entry.dose)
                     .put("slotLabel", entry.slotLabel)
-                    .put("timestampMs", entry.timestampMs),
+                    .put("timestampMs", entry.timestampMs)
+                    .put("slotKey", entry.slotKey),
             )
         }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -903,6 +947,7 @@ object AppStore {
             dose = item.medicine.dose,
             slotLabel = item.slot.label,
             timestampMs = System.currentTimeMillis(),
+            slotKey = item.slot.id,
         )
         val updated = (listOf(entry) + currentHistory).take(MAX_DOSE_HISTORY)
         saveDoseHistory(context, updated)
@@ -916,10 +961,21 @@ object AppStore {
     ): List<DoseLogEntry> {
         val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
         val today = todayDateKey()
-        val idx = currentHistory.indexOfFirst { entry ->
+        // Prefer exact slotKey match so two morning reminder times never remove each other's log.
+        val exactIdx = currentHistory.indexOfFirst { entry ->
             entry.medicineId == item.medicine.id &&
-                entry.slotLabel.equals(item.slot.label, ignoreCase = true) &&
+                entry.slotKey.isNotBlank() &&
+                entry.slotKey == item.slot.id &&
                 fmt.format(Date(entry.timestampMs)) == today
+        }
+        val idx = if (exactIdx >= 0) {
+            exactIdx
+        } else {
+            currentHistory.indexOfFirst { entry ->
+                entry.medicineId == item.medicine.id &&
+                    entry.slotLabel.equals(item.slot.label, ignoreCase = true) &&
+                    fmt.format(Date(entry.timestampMs)) == today
+            }
         }
         if (idx < 0) return currentHistory
         val updated = currentHistory.toMutableList().apply { removeAt(idx) }

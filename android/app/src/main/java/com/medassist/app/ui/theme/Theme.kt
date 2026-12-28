@@ -318,7 +318,7 @@ fun MedAssistTheme(
     val scaledDensity = remember(baseDensity, textSize) {
         Density(
             density = baseDensity.density,
-            fontScale = baseDensity.fontScale * textSize.scale,
+            fontScale = (baseDensity.fontScale * textSize.scale).coerceAtMost(1.65f),
         )
     }
 

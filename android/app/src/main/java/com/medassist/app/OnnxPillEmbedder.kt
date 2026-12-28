@@ -54,8 +54,11 @@ object OnnxPillEmbedder {
         }
     }
 
-    private val scratchHolder = ThreadLocal<ScratchBuffers?>()
-    private val secondaryScratchHolder = ThreadLocal<ScratchBuffers?>()
+    // Single shared scratch buffers guarded by inferenceLock instead of ThreadLocal so
+    // Dispatchers.Default thread pools never retain 40-80 MB of pinned per-thread FloatBuffers.
+    private val inferenceLock = Any()
+    private var sharedScratch: ScratchBuffers? = null
+    private var sharedSecondaryScratch: ScratchBuffers? = null
 
     @Volatile
     private var env: OrtEnvironment? = null
@@ -79,7 +82,7 @@ object OnnxPillEmbedder {
     private var secondarySupportsDynamicBatch: Boolean = false
 
     @Volatile
-    private var loadAttempted = false
+    private var assetMissing = false
 
     val isAvailable: Boolean
         get() = session != null
@@ -88,15 +91,15 @@ object OnnxPillEmbedder {
         get() = session != null && secondarySession != null
 
     private fun scratchFor(inputSize: Int): ScratchBuffers {
-        val existing = scratchHolder.get()
+        val existing = sharedScratch
         if (existing != null && existing.inputSize == inputSize) return existing
-        return ScratchBuffers(inputSize).also { scratchHolder.set(it) }
+        return ScratchBuffers(inputSize).also { sharedScratch = it }
     }
 
     private fun secondaryScratchFor(inputSize: Int): ScratchBuffers {
-        val existing = secondaryScratchHolder.get()
+        val existing = sharedSecondaryScratch
         if (existing != null && existing.inputSize == inputSize) return existing
-        return ScratchBuffers(inputSize).also { secondaryScratchHolder.set(it) }
+        return ScratchBuffers(inputSize).also { sharedSecondaryScratch = it }
     }
 
     @Synchronized
@@ -106,22 +109,26 @@ object OnnxPillEmbedder {
         if (existingEnv != null && existingSession != null) {
             return existingEnv to existingSession
         }
-        if (loadAttempted) return null
-        loadAttempted = true
+        if (assetMissing) return null
 
         return runCatching {
             val ortEnv = OrtEnvironment.getEnvironment()
-            val modelBytes = context.applicationContext.assets.open(MODEL_ASSET).use { it.readBytes() }
-            val opts = OrtSession.SessionOptions().apply {
-                setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-                setIntraOpNumThreads(2)
+            val modelBytes = try {
+                context.applicationContext.assets.open(MODEL_ASSET).use { it.readBytes() }
+            } catch (ioErr: java.io.IOException) {
+                assetMissing = true
+                throw ioErr
+            }
+            val ortSession = OrtSession.SessionOptions().use { opts ->
+                opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                opts.setIntraOpNumThreads(2)
                 try {
-                    addXnnpack(mapOf("intra_op_num_threads" to "2"))
+                    opts.addXnnpack(mapOf("intra_op_num_threads" to "2"))
                 } catch (_: Throwable) {
                     // Fall back cleanly to default CPU EP if XNNPACK is unavailable on this ABI.
                 }
+                ortEnv.createSession(modelBytes, opts)
             }
-            val ortSession = ortEnv.createSession(modelBytes, opts)
             val info = ortSession.inputInfo[INPUT_NAME]?.info as? TensorInfo
             val shapeN = info?.shape?.getOrNull(0) ?: 1L
             val shapeH = info?.shape?.getOrNull(2)?.toInt() ?: DEFAULT_INPUT_SIZE
@@ -136,15 +143,15 @@ object OnnxPillEmbedder {
             runCatching {
                 val shutterThreads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
                 val secBytes = context.applicationContext.assets.open(SECONDARY_MODEL_ASSET).use { it.readBytes() }
-                val secOpts = OrtSession.SessionOptions().apply {
-                    setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-                    setIntraOpNumThreads(shutterThreads)
+                val secSession = OrtSession.SessionOptions().use { secOpts ->
+                    secOpts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                    secOpts.setIntraOpNumThreads(shutterThreads)
                     try {
-                        addXnnpack(mapOf("intra_op_num_threads" to shutterThreads.toString()))
+                        secOpts.addXnnpack(mapOf("intra_op_num_threads" to shutterThreads.toString()))
                     } catch (_: Throwable) {
                     }
+                    ortEnv.createSession(secBytes, secOpts)
                 }
-                val secSession = ortEnv.createSession(secBytes, secOpts)
                 val secInfo = secSession.inputInfo[INPUT_NAME]?.info as? TensorInfo
                 val secN = secInfo?.shape?.getOrNull(0) ?: 1L
                 val secH = secInfo?.shape?.getOrNull(2)?.toInt() ?: resolvedInputSize
@@ -181,10 +188,12 @@ object OnnxPillEmbedder {
     fun embed(context: Context, croppedBitmap: Bitmap): FloatArray? {
         val (ortEnv, ortSession) = ensureSession(context) ?: return null
         val inputSize = resolvedInputSize
-        val scratch = scratchFor(inputSize)
-        extractCenterCropPixels(croppedBitmap, inputSize, scratch.pixels)
-        writeNormalizedChw(scratch.pixels, inputSize, rotationQuarterTurns = 0, dst = scratch.singleBuffer, batchIndex = 0)
-        return runSinglePass(ortEnv, ortSession, scratch.singleBuffer, inputSize)
+        return synchronized(inferenceLock) {
+            val scratch = scratchFor(inputSize)
+            extractCenterCropPixels(croppedBitmap, inputSize, scratch.pixels)
+            writeNormalizedChw(scratch.pixels, inputSize, rotationQuarterTurns = 0, dst = scratch.singleBuffer, batchIndex = 0)
+            runSinglePass(ortEnv, ortSession, scratch.singleBuffer, inputSize)
+        }
     }
 
     /**
@@ -196,60 +205,62 @@ object OnnxPillEmbedder {
     fun embedRotationInvariant(context: Context, croppedBitmap: Bitmap): FloatArray? {
         val (ortEnv, ortSession) = ensureSession(context) ?: return null
         val inputSize = resolvedInputSize
-        val scratch = scratchFor(inputSize)
-        extractCenterCropPixels(croppedBitmap, inputSize, scratch.pixels)
+        return synchronized(inferenceLock) {
+            val scratch = scratchFor(inputSize)
+            extractCenterCropPixels(croppedBitmap, inputSize, scratch.pixels)
 
-        val secSession = secondarySession
-        var sharedBatchBuf: FloatBuffer? = null
-        if (supportsDynamicBatch || (secSession != null && secondaryInputSize == inputSize && secondarySupportsDynamicBatch)) {
-            val batchBuf = scratch.obtainBatch4Buffer()
-            for (rot in 0 until 4) {
-                writeNormalizedChw(scratch.pixels, inputSize, rotationQuarterTurns = rot, dst = batchBuf, batchIndex = rot)
-            }
-            sharedBatchBuf = batchBuf
-        }
-
-        val primaryEmb = runRotationInvariantSession(
-            ortEnv = ortEnv,
-            ortSession = ortSession,
-            useBatched = supportsDynamicBatch,
-            batchBuf = sharedBatchBuf,
-            scratch = scratch,
-            inputSize = inputSize,
-        ) ?: return null
-
-        if (secSession == null) return primaryEmb
-
-        val secSize = secondaryInputSize
-        val (secScratch, secBatchBuf) = if (secSize == inputSize) {
-            scratch to sharedBatchBuf
-        } else {
-            val s2 = secondaryScratchFor(secSize)
-            extractCenterCropPixels(croppedBitmap, secSize, s2.pixels)
-            val b2 = if (secondarySupportsDynamicBatch) {
-                s2.obtainBatch4Buffer().also { buf ->
-                    for (rot in 0 until 4) {
-                        writeNormalizedChw(s2.pixels, secSize, rotationQuarterTurns = rot, dst = buf, batchIndex = rot)
-                    }
+            val secSession = secondarySession
+            var sharedBatchBuf: FloatBuffer? = null
+            if (supportsDynamicBatch || (secSession != null && secondaryInputSize == inputSize && secondarySupportsDynamicBatch)) {
+                val batchBuf = scratch.obtainBatch4Buffer()
+                for (rot in 0 until 4) {
+                    writeNormalizedChw(scratch.pixels, inputSize, rotationQuarterTurns = rot, dst = batchBuf, batchIndex = rot)
                 }
-            } else {
-                null
+                sharedBatchBuf = batchBuf
             }
-            s2 to b2
-        }
 
-        val secondaryEmb = runRotationInvariantSession(
-            ortEnv = ortEnv,
-            ortSession = secSession,
-            useBatched = secondarySupportsDynamicBatch,
-            batchBuf = secBatchBuf,
-            scratch = secScratch,
-            inputSize = secSize,
-        )
-        return if (secondaryEmb != null && primaryEmb.size == PRIMARY_DIM && secondaryEmb.size == SECONDARY_DIM) {
-            fuseEnsembleEmbeddings(primaryEmb, secondaryEmb)
-        } else {
-            primaryEmb
+            val primaryEmb = runRotationInvariantSession(
+                ortEnv = ortEnv,
+                ortSession = ortSession,
+                useBatched = supportsDynamicBatch,
+                batchBuf = sharedBatchBuf,
+                scratch = scratch,
+                inputSize = inputSize,
+            ) ?: return@synchronized null
+
+            if (secSession == null) return@synchronized primaryEmb
+
+            val secSize = secondaryInputSize
+            val (secScratch, secBatchBuf) = if (secSize == inputSize) {
+                scratch to sharedBatchBuf
+            } else {
+                val s2 = secondaryScratchFor(secSize)
+                extractCenterCropPixels(croppedBitmap, secSize, s2.pixels)
+                val b2 = if (secondarySupportsDynamicBatch) {
+                    s2.obtainBatch4Buffer().also { buf ->
+                        for (rot in 0 until 4) {
+                            writeNormalizedChw(s2.pixels, secSize, rotationQuarterTurns = rot, dst = buf, batchIndex = rot)
+                        }
+                    }
+                } else {
+                    null
+                }
+                s2 to b2
+            }
+
+            val secondaryEmb = runRotationInvariantSession(
+                ortEnv = ortEnv,
+                ortSession = secSession,
+                useBatched = secondarySupportsDynamicBatch,
+                batchBuf = secBatchBuf,
+                scratch = secScratch,
+                inputSize = secSize,
+            )
+            if (secondaryEmb != null && primaryEmb.size == PRIMARY_DIM && secondaryEmb.size == SECONDARY_DIM) {
+                fuseEnsembleEmbeddings(primaryEmb, secondaryEmb)
+            } else {
+                primaryEmb
+            }
         }
     }
 
