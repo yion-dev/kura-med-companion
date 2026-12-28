@@ -138,7 +138,18 @@ data class LivePillFrameAssessment(
     val roiBitmap: Bitmap,
     val cropResult: PillCropResult,
     val quality: ImageQuality,
-)
+) {
+    /** Safely recycles all intermediate bitmaps owned by this live frame without recycling [parent]. */
+    fun recycleBitmaps(parent: Bitmap? = null) {
+        val seen = HashSet<Bitmap>(4)
+        if (parent != null) seen.add(parent)
+        for (bmp in arrayOf(cropResult.maskedBitmap, cropResult.bitmap, roiBitmap)) {
+            if (seen.add(bmp) && !bmp.isRecycled) {
+                bmp.recycle()
+            }
+        }
+    }
+}
 
 /**
  * Fully on-device pill image preprocessing and neural + color matching.
@@ -950,6 +961,7 @@ object PillMatcher {
             croppedPill = crop.bitmap,
             aspectRatio = crop.aspectRatio,
             majorAxisDeg = crop.majorAxisDeg,
+            context = context,
         )
         val detectedColor = detectDominantPillColor(crop.bitmap, crop.foregroundMask, crop.maskSize)
         val detectedShape = when {
@@ -990,7 +1002,26 @@ object PillMatcher {
         croppedPill: Bitmap,
         aspectRatio: Float = 1f,
         majorAxisDeg: Float = 0f,
+        context: Context? = null,
     ): String {
+        // Primary path: dedicated 3.89 MB PP-OCRv4 mobile CTC debossed imprint recognizer
+        // (PCA-aligned, 5x5 relief, 1-line & 2-line strip batching, ~28-60 ms CPU).
+        val onnxCandidate = if (context != null) {
+            OnnxImprintRecognizer.recognize(
+                context = context,
+                croppedPill = croppedPill,
+                aspectRatio = aspectRatio,
+                majorAxisDeg = majorAxisDeg,
+            )
+        } else {
+            ""
+        }
+        val onnxQuality = imprintQualityScore(onnxCandidate)
+        // Fast exit when PP-OCRv4 already decoded a strong debossed imprint (e.g. "M500", "C20", "SOLVAY", "APO 500").
+        if (onnxCandidate.length >= 3 || (onnxCandidate.length >= 2 && onnxCandidate.any { it.isDigit() })) {
+            return onnxCandidate
+        }
+
         val scaled = if (croppedPill.width != 256 || croppedPill.height != 256) {
             Bitmap.createScaledBitmap(croppedPill, 256, 256, true)
         } else {
@@ -1005,8 +1036,8 @@ object PillMatcher {
         val clahe = PackScannerHelper.enhanceFoilForOcr(ocrInput, maxDimension = 256)
         val enhanced = enhanceDebossedImprint(clahe, amount = 0.65f)
         return try {
-            var bestText = ""
-            var bestQuality = -1
+            var bestText = onnxCandidate
+            var bestQuality = onnxQuality
             // Check 0 & 180 first so PCA-horizontalized oblong pills hit on pass 1 or 2.
             val angles = if (derotDeg != 0f) intArrayOf(0, 180, 90, 270) else intArrayOf(0, 90, 180, 270)
             for (deg in angles) {
@@ -1031,7 +1062,7 @@ object PillMatcher {
             }
             bestText
         } catch (_: Throwable) {
-            ""
+            onnxCandidate
         } finally {
             enhanced.recycle()
             if (clahe !== ocrInput && clahe !== croppedPill) clahe.recycle()

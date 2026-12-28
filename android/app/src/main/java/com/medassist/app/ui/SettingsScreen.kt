@@ -73,6 +73,7 @@ import com.medassist.app.AppLanguage
 import com.medassist.app.AppStore
 import com.medassist.app.MedicalCatalog
 import com.medassist.app.MedicalIdFormatter
+import com.medassist.app.OnnxImprintRecognizer
 import com.medassist.app.OnnxPillEmbedder
 import com.medassist.app.OnnxPillSegmenter
 import com.medassist.app.R
@@ -1743,6 +1744,12 @@ private fun PrivacyAiSettingsSubScreen(
         OpenSettingRow(
             label = "Pill segmenter",
             value = if (OnnxPillSegmenter.isAvailable) "Neural ASPP-FPN (${OnnxPillSegmenter.currentInputSize}px)" else "CIE Lab + Sobel",
+            onClick = {},
+            showChevron = false,
+        )
+        OpenSettingRow(
+            label = "Imprint OCR",
+            value = if (OnnxImprintRecognizer.isAvailable) "PP-OCRv4 ONNX + ML Kit" else "ML Kit (Latin)",
             onClick = {},
             showChevron = false,
         )

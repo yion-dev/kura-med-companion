@@ -45,8 +45,9 @@ There's no shortage of apps. Seniors just don't use them, and none of them check
 | Step | Model / Engine | Size & Latency | Runs Where |
 |---|---|---|---|
 | Read labels, blister packs & barcodes | **ML Kit Text Recognition** (Latin + opt-in Chinese) + **ML Kit Barcode Scanning** + `4×4` CLAHE foil enhancer + deterministic `LabelParser.kt` & `7,448`-drug SEA catalog | Bundled · `< 1 ms` parse | On the phone |
-| Segment pill from palm / tabletop | **Tiny Neural Pill Segmenter** (`pill_segmenter_160.onnx`, Truncated MobileNetV3-Large FPN) | `3.36 MB` · `2.3 ms` | On the phone |
-| Verify pill identity & imprint | **DINOv2-Base-distilled MobileNetV3-Large (`v6_dinob_kd`, 288px CNN)** (`3.8 ms` live hover, `40%` shutter) + **DINOv2-Base-distilled `DINOv2-Small` (`280px` INT8 ViT)** (`60%` shutter) + foreground-only Gray-World color constancy + `4×6×6` Lab color + PCA shape + `75/25` prototype centroid + `5×5` relief & confusion-aware `0/180/90/270°` imprint OCR | `31.83 MB` · `3.8 ms` hover / `~331 ms` shutter | On the phone |
+| Segment pill from palm / tabletop | **Neural Pill Segmenter v2** (`pill_segmenter_224.onnx`, MobileNetV3-Large + Lite-ASPP + FPN, `224×224`, FP16-weights) + bilinear soft rim feathering | `1.93 MB` · `5.9 ms` | On the phone |
+| Verify pill identity & calibrate open-set safety | **MobileNetV3-Large (`v6_dinob_kd`, 288px CNN)** (`3.8 ms` live hover, `40%` shutter) + **`DINOv2-Small` (`280px` INT8 ViT)** (`60%` shutter, 4-thread) + FG Gray-World + `4×6×6` Lab color + PCA shape + `75/25` prototype centroid + **AS-Norm 256-pill INT8 cohort (`369 KB`)** | `32.2 MB` · `3.8 ms` hover / `~340 ms` shutter | On the phone |
+| Read debossed / printed pill imprints | **Dedicated `PP-OCRv4` Mobile CTC ONNX** (`pill_imprint_ocr_v4.onnx`, FP16-weights, PCA-aligned `5×5` relief + 1-line/2-line strips) + ML Kit fallback | `3.89 MB` · `28 ms` bs4 | On the phone |
 | Speak results & alarms | **Android On-Device Text-to-Speech** (`EN / 中文 / BM / தமிழ்`) | System | On the phone |
 
 **Where AI is deliberately *not* used:** No generative LLM is ever used — dosage parsing, WHO ATC allergy & G6PD checks, reminder alarms, and open-set safety gating (`PillMatcher.decideMatch`) are 100% deterministic, unit-tested code. A person always confirms every extracted label field, and Kura never says a pill is "safe to take".
@@ -55,10 +56,10 @@ There's no shortage of apps. Seniors just don't use them, and none of them check
 
 ## Verified Benchmark Results (Unseen Pill Classes)
 
-- **Neural Pill Segmenter:** **`0.9792` Mean IoU** / **`100.0%`** pass@0.70 across 400 unseen pills on palms, white counters, and patterned surfaces (up from `0.4059` heuristic).
+- **Neural Pill Segmenter v2 (`224px` Lite-ASPP, `1.93 MB` FP16w):** **`0.9768` Mean IoU**, **`0.9704` small-pill IoU**, **`0.9703` occluded/translucent IoU** (`+16.37%` worst-10% over v1), **`0.0%` empty-frame FP** (down from `28.3%`), and **`0/232` real CURE border leaks** (43% smaller than v1).
 - **Flagship CNN + DINOv2-Small Shutter Ensemble (`40% v6_dinob_kd + 60% DINOv2-Small 280px INT8`):** **`87.36%` R@1 / `0.9822` AUC / `+0.0511` zero-overlap gap** on 165 strictly unseen pill classes (**`89.22%` / `0.9510` wild CURE**, **`89.22%` / `0.9512` messy palm/table CURE**, beating our `87.4M` teacher on overall, ePillID, and CURE AUC).
-- **Real Uncropped Smartphone 10-Pill Cabinet (600 in-cabinet + 300 unknown impostors, exact Android `v13` scorer with FG Gray-World):** **`96.83%` Top-1**, **`72.83%` Auto-Match**, **`0.00%` wrong-pill auto-match rate (0/600)**, and **`3.67%`** unknown-impostor false accept rate.
-- **Automated Tests:** `21/21` Python ML unit tests + `60/60` Android JVM unit tests passing.
+- **AS-Norm Cohort Calibration (`369 KB` INT8, 256 train-only pills, 4-thread shutter `-31%` latency):** Cuts unknown-impostor false accepts **>2×** (`5.00% → 2.33%` 4-enroll, `7.33% → 3.00%` 5-enroll) while boosting 1-pill Auto-Match **`+5.8%` to `+9.2%`** (`64.37%` / `70.11%` at `0.34–0.69%` FA).
+- **Automated Tests:** `21/21` Python ML unit tests + `66/66` Android JVM unit tests passing.
 - **Next Validation:** Manual 20+ real local Singapore/SEA labels & pills and 8+ human usability sessions logged in [`docs/test-results.md`](test-results.md).
 
 ---

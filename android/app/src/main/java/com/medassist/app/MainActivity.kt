@@ -310,6 +310,7 @@ private fun MedAssistAppContent(
             DrugCatalog.warmUp(context)
             OnnxPillSegmenter.warmUp(context)
             OnnxPillEmbedder.warmUp(context)
+            OnnxImprintRecognizer.warmUp(context)
             PillMatcher.upgradeLegacyFeaturesIfNeeded(context, medicines)
         }
         if (upgraded != null) {

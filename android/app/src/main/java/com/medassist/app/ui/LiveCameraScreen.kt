@@ -734,30 +734,34 @@ fun LiveCameraScreen(
                         when (mode) {
                             LiveCameraMode.PILL_CAPTURE -> {
                                 val frame = PillMatcher.assessLivePillFrame(upright)
-                                if (frame.signal == LiveFrameSignal.READY) {
-                                    transientMissCount = 0
-                                } else {
-                                    transientMissCount++
-                                }
-                                if (frame.signal == LiveFrameSignal.READY || transientMissCount >= 2) {
-                                    val next = when (frame.signal) {
-                                        LiveFrameSignal.READY -> LiveOverlayUiState(
-                                            reticle = ReticleState.LOCKED_GREEN,
-                                            badge = "PILL LOCKED · READY",
-                                            hint = "Tap the green shutter to capture",
-                                        )
-                                        LiveFrameSignal.WARNING -> LiveOverlayUiState(
-                                            reticle = ReticleState.WARNING,
-                                            badge = "ADJUST LIGHTING",
-                                            hint = frame.message,
-                                        )
-                                        LiveFrameSignal.SEARCHING -> LiveOverlayUiState(
-                                            reticle = ReticleState.SEARCHING,
-                                            badge = "CENTER PILL",
-                                            hint = frame.message,
-                                        )
+                                try {
+                                    if (frame.signal == LiveFrameSignal.READY) {
+                                        transientMissCount = 0
+                                    } else {
+                                        transientMissCount++
                                     }
-                                    mainHandler.post { uiState = next }
+                                    if (frame.signal == LiveFrameSignal.READY || transientMissCount >= 2) {
+                                        val next = when (frame.signal) {
+                                            LiveFrameSignal.READY -> LiveOverlayUiState(
+                                                reticle = ReticleState.LOCKED_GREEN,
+                                                badge = "PILL LOCKED · READY",
+                                                hint = "Tap the green shutter to capture",
+                                            )
+                                            LiveFrameSignal.WARNING -> LiveOverlayUiState(
+                                                reticle = ReticleState.WARNING,
+                                                badge = "ADJUST LIGHTING",
+                                                hint = frame.message,
+                                            )
+                                            LiveFrameSignal.SEARCHING -> LiveOverlayUiState(
+                                                reticle = ReticleState.SEARCHING,
+                                                badge = "CENTER PILL",
+                                                hint = frame.message,
+                                            )
+                                        }
+                                        mainHandler.post { uiState = next }
+                                    }
+                                } finally {
+                                    frame.recycleBitmaps(upright)
                                 }
                             }
 
@@ -765,107 +769,111 @@ fun LiveCameraScreen(
                                 val expectedList = currentExpected
                                 val expectedIds = expectedList.map { it.id }.toSet()
                                 val frame = PillMatcher.assessLivePillFrame(upright)
-                                if (frame.signal != LiveFrameSignal.READY) {
-                                    transientMissCount++
-                                    // 2-frame hysteresis grace window: ignore brief focus-hunting dips
-                                    // instead of wiping the EMA and flickering the green lock.
-                                    if (transientMissCount < 3 && liveFeatureEma != null) {
+                                try {
+                                    if (frame.signal != LiveFrameSignal.READY) {
+                                        transientMissCount++
+                                        // 2-frame hysteresis grace window: ignore brief focus-hunting dips
+                                        // instead of wiping the EMA and flickering the green lock.
+                                        if (transientMissCount < 3 && liveFeatureEma != null) {
+                                            return@setAnalyzer
+                                        }
+                                        consecutiveKey = ""
+                                        consecutiveCount = 0
+                                        liveFeatureEma = null
+                                        lastLiveFeatures.set(null)
+                                        val next = LiveOverlayUiState(
+                                            reticle = if (frame.signal == LiveFrameSignal.WARNING) {
+                                                ReticleState.WARNING
+                                            } else {
+                                                ReticleState.SEARCHING
+                                            },
+                                            badge = if (frame.signal == LiveFrameSignal.WARNING) {
+                                                "ADJUST VIEW"
+                                            } else {
+                                                expectedBadgeLabel(expectedList, isBottle = false)
+                                            },
+                                            hint = frame.message,
+                                        )
+                                        mainHandler.post { uiState = next }
                                         return@setAnalyzer
                                     }
-                                    consecutiveKey = ""
-                                    consecutiveCount = 0
-                                    liveFeatureEma = null
-                                    lastLiveFeatures.set(null)
-                                    val next = LiveOverlayUiState(
-                                        reticle = if (frame.signal == LiveFrameSignal.WARNING) {
-                                            ReticleState.WARNING
-                                        } else {
-                                            ReticleState.SEARCHING
-                                        },
-                                        badge = if (frame.signal == LiveFrameSignal.WARNING) {
-                                            "ADJUST VIEW"
-                                        } else {
-                                            expectedBadgeLabel(expectedList, isBottle = false)
-                                        },
-                                        hint = frame.message,
-                                    )
+
+                                    transientMissCount = 0
+                                    // Multi-frame EMA fusion smooths out hand-shake and focus-hunting jitter.
+                                    val freshFeatures = PillMatcher.extractLiveFeatures(context, frame.cropResult)
+                                    val smoothedFeatures = PillMatcher.blendLiveFeatures(liveFeatureEma, freshFeatures)
+                                    liveFeatureEma = smoothedFeatures
+                                    lastLiveFeatures.set(smoothedFeatures)
+
+                                    val check = PillMatcher.matchLiveFeatures(
+                                        features = smoothedFeatures,
+                                        cropped = frame.cropResult.cropped,
+                                        quality = frame.quality,
+                                        medicines = currentMedicines,
+                                        expectedMedicineIds = expectedIds,
+                                        language = currentLanguage,
+                                    ) ?: return@setAnalyzer
+
+                                    val matched = check.matchedMedicine
+                                    val topSim = check.candidates.firstOrNull()?.similarity ?: 0f
+                                    // Require a small +0.02f cushion above MATCH_THRESHOLD before flashing green
+                                    // so razor-edge live frames don't promise MATCH and flip to NOT SURE on shutter.
+                                    val liveMatchConfident = check.status == MatchStatus.MATCH &&
+                                        matched != null &&
+                                        topSim >= (PillMatcher.MATCH_THRESHOLD + 0.02f)
+                                    val frameKey = when {
+                                        liveMatchConfident -> "M:${matched.id}"
+                                        check.status == MatchStatus.WRONG_MEDICINE && matched != null -> "W:${matched.id}"
+                                        check.status == MatchStatus.NO_MATCH -> "NO_MATCH"
+                                        else -> "UNCERTAIN"
+                                    }
+                                    if (frameKey == consecutiveKey) {
+                                        consecutiveCount++
+                                    } else if (frameKey == "UNCERTAIN" && consecutiveKey.startsWith("M:") && consecutiveCount >= 2) {
+                                        // Single-frame uncertain dip while locked green: keep EMA steady without flicker.
+                                        return@setAnalyzer
+                                    } else {
+                                        consecutiveKey = frameKey
+                                        consecutiveCount = 1
+                                    }
+
+                                    val next: LiveOverlayUiState = when {
+                                        liveMatchConfident && consecutiveCount >= 2 -> {
+                                            val dosePart = if (matched.dose.isNotBlank()) " · ${matched.dose}" else ""
+                                            LiveOverlayUiState(
+                                                reticle = ReticleState.LOCKED_GREEN,
+                                                badge = "LOOKS LIKE ${matched.name.uppercase()}",
+                                                hint = "${matched.name}$dosePart — hold steady or tap to confirm",
+                                                matchedMedicine = matched,
+                                            )
+                                        }
+                                        check.status == MatchStatus.WRONG_MEDICINE && matched != null && consecutiveCount >= 2 -> {
+                                            LiveOverlayUiState(
+                                                reticle = ReticleState.MISMATCH_RED,
+                                                badge = "WRONG MEDICINE",
+                                                hint = check.spokenSummary,
+                                                matchedMedicine = matched,
+                                            )
+                                        }
+                                        check.status == MatchStatus.NO_MATCH && consecutiveCount >= 2 -> {
+                                            LiveOverlayUiState(
+                                                reticle = ReticleState.MISMATCH_RED,
+                                                badge = "NO MATCH",
+                                                hint = check.spokenSummary,
+                                            )
+                                        }
+                                        else -> {
+                                            LiveOverlayUiState(
+                                                reticle = ReticleState.WARNING,
+                                                badge = "CHECKING PILL...",
+                                                hint = "Hold steady — verifying against your saved pills",
+                                            )
+                                        }
+                                    }
                                     mainHandler.post { uiState = next }
-                                    return@setAnalyzer
+                                } finally {
+                                    frame.recycleBitmaps(upright)
                                 }
-
-                                transientMissCount = 0
-                                // Multi-frame EMA fusion smooths out hand-shake and focus-hunting jitter.
-                                val freshFeatures = PillMatcher.extractLiveFeatures(context, frame.cropResult)
-                                val smoothedFeatures = PillMatcher.blendLiveFeatures(liveFeatureEma, freshFeatures)
-                                liveFeatureEma = smoothedFeatures
-                                lastLiveFeatures.set(smoothedFeatures)
-
-                                val check = PillMatcher.matchLiveFeatures(
-                                    features = smoothedFeatures,
-                                    cropped = frame.cropResult.cropped,
-                                    quality = frame.quality,
-                                    medicines = currentMedicines,
-                                    expectedMedicineIds = expectedIds,
-                                    language = currentLanguage,
-                                ) ?: return@setAnalyzer
-
-                                val matched = check.matchedMedicine
-                                val topSim = check.candidates.firstOrNull()?.similarity ?: 0f
-                                // Require a small +0.02f cushion above MATCH_THRESHOLD before flashing green
-                                // so razor-edge live frames don't promise MATCH and flip to NOT SURE on shutter.
-                                val liveMatchConfident = check.status == MatchStatus.MATCH &&
-                                    matched != null &&
-                                    topSim >= (PillMatcher.MATCH_THRESHOLD + 0.02f)
-                                val frameKey = when {
-                                    liveMatchConfident && matched != null -> "M:${matched.id}"
-                                    check.status == MatchStatus.WRONG_MEDICINE && matched != null -> "W:${matched.id}"
-                                    check.status == MatchStatus.NO_MATCH -> "NO_MATCH"
-                                    else -> "UNCERTAIN"
-                                }
-                                if (frameKey == consecutiveKey) {
-                                    consecutiveCount++
-                                } else if (frameKey == "UNCERTAIN" && consecutiveKey.startsWith("M:") && consecutiveCount >= 2) {
-                                    // Single-frame uncertain dip while locked green: keep EMA steady without flicker.
-                                    return@setAnalyzer
-                                } else {
-                                    consecutiveKey = frameKey
-                                    consecutiveCount = 1
-                                }
-
-                                val next: LiveOverlayUiState = when {
-                                    liveMatchConfident && matched != null && consecutiveCount >= 2 -> {
-                                        val dosePart = if (matched.dose.isNotBlank()) " · ${matched.dose}" else ""
-                                        LiveOverlayUiState(
-                                            reticle = ReticleState.LOCKED_GREEN,
-                                            badge = "LOOKS LIKE ${matched.name.uppercase()}",
-                                            hint = "${matched.name}$dosePart — hold steady or tap to confirm",
-                                            matchedMedicine = matched,
-                                        )
-                                    }
-                                    check.status == MatchStatus.WRONG_MEDICINE && matched != null && consecutiveCount >= 2 -> {
-                                        LiveOverlayUiState(
-                                            reticle = ReticleState.MISMATCH_RED,
-                                            badge = "WRONG MEDICINE",
-                                            hint = check.spokenSummary,
-                                            matchedMedicine = matched,
-                                        )
-                                    }
-                                    check.status == MatchStatus.NO_MATCH && consecutiveCount >= 2 -> {
-                                        LiveOverlayUiState(
-                                            reticle = ReticleState.MISMATCH_RED,
-                                            badge = "NO MATCH",
-                                            hint = check.spokenSummary,
-                                        )
-                                    }
-                                    else -> {
-                                        LiveOverlayUiState(
-                                            reticle = ReticleState.WARNING,
-                                            badge = "CHECKING PILL...",
-                                            hint = "Hold steady — verifying against your saved pills",
-                                        )
-                                    }
-                                }
-                                mainHandler.post { uiState = next }
                             }
                             LiveCameraMode.BOTTLE_LABEL,
                             LiveCameraMode.PRESCRIPTION,

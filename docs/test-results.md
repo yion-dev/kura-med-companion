@@ -25,12 +25,13 @@
 | `DINOv2-Small 280px` (**DINOv2-Base Feature+Rel KD**, EMA + `XBM=4096`) | `86.98%` / `0.9800` | `86.47%` / `0.9893` | `89.22%` / `0.9505` | `86.60%` / `0.9801` *(CURE `88.79%`/`0.9512`)* | `+0.0393` *(messy `+0.0315`)* | `25.77 MB` (INT8) · `314 ms` bs4 |
 | **`40% v6_dinob_kd + 60% DINOv2-Small 280px INT8` (Deployed v0.3.0)** | **`87.36%` / `0.9822`** | **`86.84%` / `0.9909`** | **`89.22%` / `0.9510`** | **`87.45%` / `0.9819`** *(CURE **`89.22%`/`0.9512`**)* | **`+0.0511`** *(messy **`+0.0468`**)* | **`31.83 MB`** · **`3.8 ms`** hover / `~331 ms` shutter |
 
-### 1B. Tiny Neural Pill Segmenter (`pill_segmenter_160.onnx`) vs. Heuristic Lab+Sobel Cropper
+### 1B. Tiny Neural Pill Segmenter v2 (`pill_segmenter_224.onnx`) vs. v1 & Heuristic Lab+Sobel
 
-| Cropper | Hard-Scene Mean IoU (400 unseen pills) | Mean Dice | Worst-10% IoU | Pass Rate (`IoU >= 0.70`) | ONNX Size / CPU |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| Heuristic CIE Lab + Sobel *(before)* | `0.4059` | `0.5469` | `0.1725` | `8.8%` | `0 MB` |
-| **Tiny Neural Pill Segmenter (`160×160`, Deployed)** | **`0.9792`** | **`0.9892`** | **`0.9521`** | **`100.0%`** | **`3.36 MB` · `2.3 ms`** |
+| Cropper | Std + Small-Pill IoU | Small-Pill IoU (`0.16–0.35`) | Occluded + Translucent IoU (`p10`) | Empty / Distractor FP | Raw CURE Border Leaks | ONNX Size / CPU |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| Heuristic CIE Lab + Sobel *(before)* | `0.4059` | — | — | — | — | `0 MB` |
+| Neural Segmenter v1 (`160×160` FP32) | `0.9654` | `0.9469` | `0.9236` (`0.7661`) | `28.33%` | `8 / 232` | `3.36 MB` · `3.2 ms` |
+| **Neural Segmenter v2 (`224×224` Lite-ASPP FP16w, Deployed)** | **`0.9768`** | **`0.9704`** | **`0.9703` (`0.9298`)** | **`0.00%`** | **`0 / 232`** | **`1.93 MB` (-43%) · `5.9 ms`** |
 
 ### 1C. End-to-End Real Uncropped Smartphone 10-Pill Cabinet Test (29 Unseen CURE Classes)
 
@@ -48,11 +49,12 @@
 | `v6 + EVA-02-Tiny 336px (65/35)` *(exact Android v12 scorer, `th=0.54`)* | `600` / `300` | **`95.83%`** | **`71.50%`** | **`0.00%`** | `4.67%` |
 | `v6 + EVA-02-Tiny 336px (65/35)` *(v0.2.0, `th=0.52 / n=0.45 / m=0.045`)* | `600` / `300` | `95.83%` | `73.50%` | `0.00%` (0/600) | `4.33%` |
 | `v6 + DINOv2-Small 280px INT8 (50/50 raw)` *(`th=0.54 / n=0.48 / m=0.05`)* | `600` / `300` | `94.83%` | `71.67%` | `0.00%` (0/600) | **`2.33%`** |
-| **`v6 + DINOv2-Small 280px INT8 (40/60 + FG Gray-World)` (Deployed v0.3.0, `th=0.55 / n=0.48 / m=0.07`)** | `600` / `300` | **`96.83%`** | **`72.83%`** | **`0.00%` (0/600)** | **`3.67%`** |
+| **`v6 + DINOv2-Small 280px INT8 (40/60 + FG Gray-World)` (v0.3.0, `th=0.55 / n=0.48 / m=0.07`)** | `600` / `300` | `96.83%` | `72.83%` | `0.00%` (0/600) | `3.67%` |
+| **`+ Phase 1 AS-Norm Bal256 INT8 (`369 KB`, `k=50`, `z≥4.2/4.5`, 4-thr `-31%` latency)` (4-enr / 5-enr)** | `600` / `300` | **`96.67%` / `97.83%`** | **`79.33%` / `82.00%`** *(1-Pill: `64.37%` / `70.11%`)* | **`0.67%` / `0.17%`** *(m=0.08: `0.00%`)* | **`2.33%` / `3.00%`** *(>2× safer vs uncalibrated)* |
 
 ### 1D. Automated Unit Test Suites
 - **Python ML pipeline (`ml/tests/test_pipeline.py`):** `21 / 21` passing (`make ml-test`).
-- **Android JVM unit tests (`testDebugUnitTest`):** `8 / 8` test suites (`60` tests) passing (`LabelParserTest`, `BlisterPackAndBarcodeTest` incl. English/Chinese/Malay/Thai & GS1 DataMatrix expiry/lot parsing, `SeaDrugCatalogTest` covering 7,448 drugs & WHO ATC/G6PD checks, `PillMatcherDecisionTest` incl. debossed OCR-confusion matching with dose-number protection, guided enrollment duplicate-angle coaching & Gray-World color constancy, `OnnxPillSegmenterLogicTest` incl. PCA OCR derotation, `DualModelEnsembleTest`, `DoseHistoryGroupingTest`, `AccessibilityAndLocalizationTest` incl. 4-language guided enrollment prompts).
+- **Android JVM unit tests (`testDebugUnitTest`):** `9 / 9` test suites (`66` tests) passing (`LabelParserTest`, `BlisterPackAndBarcodeTest`, `SeaDrugCatalogTest`, `PillMatcherDecisionTest` incl. AS-Norm cohort Z-gate & bundled `asnorm_cohort_256.bin`, `OnnxPillSegmenterLogicTest` incl. Segmenter v2 `224px` + bilinear soft-mask sampling, `OnnxImprintRecognizerTest` incl. `PP-OCRv4` CTC decoding & 2-line stamp merging, `DualModelEnsembleTest`, `DoseHistoryGroupingTest`, `AccessibilityAndLocalizationTest`).
 
 ---
 
