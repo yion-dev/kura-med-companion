@@ -25,6 +25,12 @@ import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -72,7 +78,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -111,9 +121,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlinx.coroutines.delay
 
 enum class LiveCameraMode {
@@ -1129,7 +1142,17 @@ fun LiveCameraScreen(
             ) {
                 LabelViewfinderReticle(color = ringColor, locked = uiState.reticle == ReticleState.LOCKED_GREEN)
             } else {
-                PillViewfinderRing(color = ringColor, locked = uiState.reticle == ReticleState.LOCKED_GREEN)
+                val activeCoach = enrollmentCoach?.takeIf { mode == LiveCameraMode.PILL_CAPTURE }
+                val effectiveRingColor = if (activeCoach?.isFlipStep == true && uiState.reticle != ReticleState.LOCKED_GREEN) {
+                    tokens.accentAmber
+                } else {
+                    ringColor
+                }
+                PillViewfinderRing(
+                    color = effectiveRingColor,
+                    locked = uiState.reticle == ReticleState.LOCKED_GREEN,
+                    enrollmentCoach = activeCoach,
+                )
             }
         }
 
@@ -1485,78 +1508,59 @@ private fun GuidedEnrollmentCameraHud(
             }
         }
 
-        // Active angle instruction card or live processing/coaching toast (never kicks user out of camera).
+        // Compact single-line prompt or coaching pill (the translucent 3D motion guide now lives centered inside the reticle).
+        val showPillBanner = coach.processing || coach.feedbackText != null || coach.isFlipStep
         val borderColor = when {
-            coach.processing -> Color.White.copy(alpha = 0.45f)
+            coach.processing -> Color.White.copy(alpha = 0.40f)
             coach.feedbackText != null && coach.feedbackIsError -> tokens.accentCrimson.copy(alpha = 0.85f)
-            coach.isFlipStep -> tokens.accentAmber.copy(alpha = 0.90f)
-            else -> tokens.accentSage.copy(alpha = 0.65f)
+            coach.isFlipStep -> tokens.accentAmber.copy(alpha = 0.85f)
+            coach.feedbackText != null -> tokens.accentSage.copy(alpha = 0.65f)
+            else -> Color.White.copy(alpha = 0.16f)
         }
         val bgColor = when {
-            coach.feedbackText != null && coach.feedbackIsError -> Color(0xFF3E1418).copy(alpha = 0.88f)
-            coach.isFlipStep -> Color(0xFF3A2811).copy(alpha = 0.88f)
-            else -> Color.Black.copy(alpha = 0.72f)
+            coach.feedbackText != null && coach.feedbackIsError -> Color(0xFF3E1418).copy(alpha = 0.86f)
+            coach.isFlipStep -> Color(0xFF3A2811).copy(alpha = 0.84f)
+            showPillBanner -> Color.Black.copy(alpha = 0.64f)
+            else -> Color.Black.copy(alpha = 0.44f)
+        }
+        val promptText = when {
+            coach.processing -> strings.enrollLearningAngle
+            coach.feedbackText != null -> coach.feedbackText
+            coach.isFlipStep -> strings.enrollFlipBanner
+            else -> coach.stepInstruction
         }
         Surface(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(50),
             color = bgColor,
             border = BorderStroke(1.dp, borderColor),
-            modifier = Modifier
-                .fillMaxWidth()
-                .semantics { liveRegion = LiveRegionMode.Polite },
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
             ) {
-                GuidedPillMotionGlyph(
-                    stepIndex = coach.savedCount,
-                    size = 52.dp,
-                    onDarkHud = true,
-                )
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (coach.processing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(14.dp),
-                                strokeWidth = 2.dp,
-                                color = Color.White,
-                            )
-                        }
-                        Text(
-                            text = when {
-                                coach.processing -> strings.enrollLearningAngle.uppercase()
-                                coach.isFlipStep -> strings.enrollFlipBanner
-                                else -> coach.stepBadge
-                            },
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                letterSpacing = 0.8.sp,
-                            ),
-                            color = when {
-                                coach.isFlipStep && !coach.processing -> tokens.accentAmber
-                                else -> Color.White
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Text(
-                        text = coach.feedbackText ?: coach.stepInstruction,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
-                        color = Color.White.copy(alpha = 0.92f),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                if (coach.processing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(13.dp),
+                        strokeWidth = 2.dp,
+                        color = Color.White,
                     )
                 }
+                Text(
+                    text = promptText,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 13.sp,
+                        fontWeight = if (coach.isFlipStep || coach.feedbackText != null) FontWeight.Medium else FontWeight.Normal,
+                    ),
+                    color = when {
+                        coach.isFlipStep && !coach.processing -> tokens.accentAmber
+                        else -> Color.White.copy(alpha = 0.94f)
+                    },
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
             }
         }
     }
@@ -1616,17 +1620,23 @@ private fun expectedBadgeLabel(expected: List<Medicine>, isBottle: Boolean): Str
 }
 
 @Composable
-private fun PillViewfinderRing(color: Color, locked: Boolean) {
+private fun PillViewfinderRing(
+    color: Color,
+    locked: Boolean,
+    enrollmentCoach: EnrollmentCoachState? = null,
+) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier.size(256.dp),
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val radius = size.minDimension * 0.44f
+            val cx = size.width / 2f
+            val cy = size.height / 2f
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        color.copy(alpha = if (locked) 0.28f else 0.12f),
+                        color.copy(alpha = if (locked) 0.28f else 0.14f),
                         Color.Transparent,
                     ),
                     radius = size.minDimension * 0.56f,
@@ -1635,13 +1645,274 @@ private fun PillViewfinderRing(color: Color, locked: Boolean) {
             drawCircle(
                 color = color,
                 radius = radius,
-                style = Stroke(width = if (locked) 4.dp.toPx() else 2.dp.toPx()),
+                style = Stroke(width = if (locked) 3.5.dp.toPx() else 2.dp.toPx()),
             )
             drawCircle(
-                color = color.copy(alpha = if (locked) 0.55f else 0.22f),
+                color = color.copy(alpha = if (locked) 0.52f else 0.22f),
                 radius = radius * 0.86f,
                 style = Stroke(width = 1.dp.toPx()),
             )
+            // Subtle N/E/S/W hairline alignment ticks around the reticle ring.
+            val tickOuter = radius * 0.98f
+            val tickInner = radius * 0.80f
+            val tickColor = color.copy(alpha = if (locked) 0.65f else 0.34f)
+            val tickStroke = 1.2.dp.toPx()
+            drawLine(tickColor, Offset(cx, cy - tickOuter), Offset(cx, cy - tickInner), tickStroke)
+            drawLine(tickColor, Offset(cx, cy + tickInner), Offset(cx, cy + tickOuter), tickStroke)
+            drawLine(tickColor, Offset(cx - tickOuter, cy), Offset(cx - tickInner, cy), tickStroke)
+            drawLine(tickColor, Offset(cx + tickInner, cy), Offset(cx + tickOuter, cy), tickStroke)
+        }
+
+        if (enrollmentCoach != null && enrollmentCoach.savedCount < enrollmentCoach.maxCount) {
+            CenteredEnrollmentGhostOverlay(
+                stepIndex = enrollmentCoach.savedCount,
+                locked = locked,
+                processing = enrollmentCoach.processing,
+            )
+        }
+    }
+}
+
+/**
+ * Face-ID / Apple-Wallet style frosted translucent white ghost pill animation rendered directly
+ * inside the center viewfinder reticle. Plays clearly whenever a new enrollment step begins or
+ * while adjusting the pill, then smoothly fades out to 0% opacity when the reticle locks green
+ * so the real pill stays completely unobstructed for capture.
+ */
+@Composable
+private fun CenteredEnrollmentGhostOverlay(
+    stepIndex: Int,
+    locked: Boolean,
+    processing: Boolean,
+) {
+    // Show a ~2.2s step-intro preview whenever advancing to a new step (especially Flip Over!),
+    // then auto-fade completely once the pill holds steady and locks green.
+    var stepIntroActive by remember(stepIndex) { mutableStateOf(true) }
+    LaunchedEffect(stepIndex) {
+        stepIntroActive = true
+        delay(if (stepIndex == 2) 2600L else 1800L)
+        stepIntroActive = false
+    }
+
+    val targetAlpha = when {
+        processing -> 0.08f
+        stepIntroActive -> 1.0f
+        locked -> 0.0f
+        else -> 0.92f
+    }
+    val overlayAlpha by animateFloatAsState(
+        targetValue = targetAlpha,
+        animationSpec = tween(durationMillis = if (locked && !stepIntroActive) 280 else 360),
+        label = "ghost-overlay-alpha",
+    )
+    if (overlayAlpha <= 0.01f) return
+
+    val step = stepIndex.coerceIn(0, 4)
+    val transition = rememberInfiniteTransition(label = "ghost-pill-motion-$step")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(
+                durationMillis = when (step) {
+                    2 -> 2400
+                    4 -> 2200
+                    else -> 2000
+                },
+                easing = FastOutSlowInEasing,
+            ),
+            repeatMode = if (step == 2 || step == 4) RepeatMode.Restart else RepeatMode.Reverse,
+        ),
+        label = "ghost-pill-phase",
+    )
+
+    val rotX = when (step) {
+        1 -> -26f + 52f * phase
+        3 -> 16f + 16f * sin(phase * PI).toFloat()
+        else -> 0f
+    }
+    val rotY = when (step) {
+        1 -> -16f + 32f * phase
+        2 -> {
+            // Smooth 0 -> 180 deg flip with a gentle pause showing both sides.
+            val t = ((phase - 0.14f) / 0.68f).coerceIn(0f, 1f)
+            val eased = t * t * (3f - 2f * t)
+            eased * 180f
+        }
+        3 -> -26f + 52f * phase
+        else -> 0f
+    }
+    val breatheScale = if (step == 0) 0.95f + 0.07f * phase else 1f
+    val showScoreLine = when (step) {
+        0, 1, 4 -> true
+        2 -> rotY < 90f
+        else -> false
+    }
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(172.dp)
+            .graphicsLayer { alpha = overlayAlpha },
+    ) {
+        // 1. Background motion cues (dashed alignment ring or curved rotation / flip arrows)
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val cx = size.width / 2f
+            val cy = size.height / 2f
+            val r = size.minDimension * 0.42f
+
+            fun drawCurvedArrow(
+                arcRadius: Float,
+                startDeg: Float,
+                sweepDeg: Float,
+                strokeColor: Color,
+            ) {
+                val topLeft = Offset(cx - arcRadius, cy - arcRadius)
+                val arcSize = Size(arcRadius * 2f, arcRadius * 2f)
+                drawArc(
+                    color = strokeColor,
+                    startAngle = startDeg,
+                    sweepAngle = sweepDeg,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round),
+                )
+                val endRad = (startDeg + sweepDeg) * PI / 180.0
+                val tipX = cx + (arcRadius * cos(endRad)).toFloat()
+                val tipY = cy + (arcRadius * sin(endRad)).toFloat()
+                val dirSign = if (sweepDeg >= 0f) 1.0 else -1.0
+                val tangentAngle = endRad + dirSign * (PI / 2.0)
+                val headLen = 7.dp.toPx()
+                val spread = 0.52
+                val p1 = Offset(
+                    tipX - (headLen * cos(tangentAngle - spread)).toFloat(),
+                    tipY - (headLen * sin(tangentAngle - spread)).toFloat(),
+                )
+                val p2 = Offset(
+                    tipX - (headLen * cos(tangentAngle + spread)).toFloat(),
+                    tipY - (headLen * sin(tangentAngle + spread)).toFloat(),
+                )
+                val headPath = Path().apply {
+                    moveTo(p1.x, p1.y)
+                    lineTo(tipX, tipY)
+                    lineTo(p2.x, p2.y)
+                }
+                drawPath(
+                    path = headPath,
+                    color = strokeColor,
+                    style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round),
+                )
+            }
+
+            when (step) {
+                0 -> {
+                    // Step 1 (Front): Dashed alignment halo gently breathing around the ghost pill.
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.42f),
+                        radius = r * (0.82f + 0.05f * phase),
+                        style = Stroke(
+                            width = 1.25.dp.toPx(),
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 9f), phase * 18f),
+                        ),
+                    )
+                }
+                1, 3 -> {
+                    // Step 2 & 4 (Tilt): Opposite curved translucent white arrows around the tilted pill.
+                    val arrowColor = Color.White.copy(alpha = 0.72f)
+                    drawCurvedArrow(r * 0.96f, startDeg = -58f, sweepDeg = 52f, strokeColor = arrowColor)
+                    drawCurvedArrow(r * 0.96f, startDeg = 122f, sweepDeg = 52f, strokeColor = arrowColor)
+                }
+                2 -> {
+                    // Step 3 (Flip Over): Bold curved 180-degree flip arc in crisp white + warm amber hint.
+                    val arrowColor = Color.White.copy(alpha = 0.82f)
+                    drawCurvedArrow(r * 0.98f, startDeg = -68f, sweepDeg = 124f, strokeColor = arrowColor)
+                }
+                4 -> {
+                    // Step 5 (Different Light): Soft angled ambient light rays around top-left.
+                    val rayAlpha = 0.25f + 0.45f * sin(phase * PI).toFloat()
+                    val rayColor = Color.White.copy(alpha = rayAlpha)
+                    val angles = listOf(-150.0, -135.0, -120.0)
+                    for (deg in angles) {
+                        val rad = deg * PI / 180.0
+                        drawLine(
+                            color = rayColor,
+                            start = Offset(cx + (r * 0.76f * cos(rad)).toFloat(), cy + (r * 0.76f * sin(rad)).toFloat()),
+                            end = Offset(cx + (r * 1.02f * cos(rad)).toFloat(), cy + (r * 1.02f * sin(rad)).toFloat()),
+                            strokeWidth = 1.8.dp.toPx(),
+                            cap = StrokeCap.Round,
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2. Frosted translucent white 3D ghost pill silhouette
+        Box(
+            modifier = Modifier
+                .size(92.dp)
+                .graphicsLayer {
+                    scaleX = breatheScale
+                    scaleY = breatheScale
+                    rotationX = rotX
+                    rotationY = rotY
+                    cameraDistance = 12f * density
+                },
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                val pillRadius = size.minDimension * 0.43f
+
+                // Frosted translucent white body with soft specular top-left gradient.
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.34f),
+                            Color.White.copy(alpha = 0.16f),
+                            Color.White.copy(alpha = 0.08f),
+                        ),
+                        center = Offset(cx - pillRadius * 0.28f, cy - pillRadius * 0.28f),
+                        radius = pillRadius * 1.35f,
+                    ),
+                    radius = pillRadius,
+                )
+
+                // Crisp frosted white outer bevel & inner rim.
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.84f),
+                    radius = pillRadius,
+                    style = Stroke(width = 2.dp.toPx()),
+                )
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.32f),
+                    radius = pillRadius * 0.84f,
+                    style = Stroke(width = 1.dp.toPx()),
+                )
+
+                // Front side displays a subtle debossed score line; flips smoothly to clean back side.
+                if (showScoreLine) {
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.72f),
+                        start = Offset(cx - pillRadius * 0.76f, cy),
+                        end = Offset(cx + pillRadius * 0.76f, cy),
+                        strokeWidth = 2.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
+
+                // Step 5: Sweeping translucent white shimmer band representing lighting shift.
+                if (step == 4) {
+                    val shift = (-1.1f + 2.2f * phase) * pillRadius
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.46f),
+                        start = Offset(cx + shift - pillRadius * 0.45f, cy - pillRadius * 0.65f),
+                        end = Offset(cx + shift + pillRadius * 0.45f, cy + pillRadius * 0.65f),
+                        strokeWidth = 10.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
         }
     }
 }
