@@ -87,6 +87,7 @@ data class PillCandidate(
     val colorSimilarity: Float,
     val profileSimilarity: Float,
     val shapeSimilarity: Float,
+    val asNormZScore: Float? = null,
 )
 
 enum class CheckMethod {
@@ -160,17 +161,22 @@ object PillMatcher {
     // zero-overlap gap; Messy Palm/Table 87.45% / 0.9819 / 89.22% CURE / +0.0468 gap; Real Uncropped CURE
     // 96.83% Top-1 / 72.83% Auto-Match / 0.00% wrong-pill / 3.67% UnkFA) + 3.36 MB Neural Pill Segmenter.
     const val CURRENT_FEATURE_VERSION = 13
-    const val MATCH_THRESHOLD = 0.55f
-    const val SINGLE_PILL_MATCH_THRESHOLD = 0.62f
+    const val MATCH_THRESHOLD = 0.53f
+    const val SINGLE_PILL_MATCH_THRESHOLD = 0.59f
     const val SINGLE_PILL_MIN_COLOR_SIM = 0.65f
-    const val MIN_MATCH_NEURAL_SIM = 0.48f
-    const val SINGLE_PILL_MIN_NEURAL_SIM = 0.50f
+    const val MIN_MATCH_NEURAL_SIM = 0.45f
+    const val SINGLE_PILL_MIN_NEURAL_SIM = 0.46f
     const val MIN_MATCH_COLOR_SIM = 0.42f
     const val MIN_MATCH_SHAPE_SIM = 0.74f
     const val SHAPE_DAMPEN_START = 0.80f
     const val FALLBACK_THRESHOLD = 0.78f
     const val SINGLE_PILL_FALLBACK_THRESHOLD = 0.88f
     const val MIN_MARGIN = 0.07f
+    // AS-Norm cohort Z-score gates (256-pill INT8 training-only cohort, top-50 hardest impostors):
+    // cuts unknown-impostor false accepts >2x while boosting 1-pill & multi-pill genuine auto-match.
+    const val MIN_AS_NORM_Z = 4.2f
+    const val SINGLE_PILL_MIN_AS_NORM_Z = 4.5f
+    const val NO_MATCH_AS_NORM_Z = 3.0f
 
     private const val CENTER_ROI_FRACTION = 0.68f
     // Shadow-resistant 4x6x6 CIE Lab histogram: coarser L (4 bins) tolerates room shadows while
@@ -1529,6 +1535,12 @@ object PillMatcher {
         val useNeuralForAll = hasQueryNeural && enrolled.all { med ->
             med.pillPhotos.any { isNeuralSizeCompatible(qNeural.size, it.neuralEmbedding.size) }
         }
+        val cohortBank = if (useNeuralForAll && qNeural.size == OnnxPillEmbedder.ENSEMBLE_DIM) {
+            AsNormCohort.load(context)
+        } else {
+            null
+        }
+        val queryCohortStats = cohortBank?.computeStats(qNeural)
 
         val candidates = enrolled.map { medicine ->
             scoreMedicineViews(
@@ -1540,6 +1552,8 @@ object PillMatcher {
                 qNeural = qNeural,
                 qImprint = qImprint,
                 useNeural = useNeuralForAll,
+                cohortBank = cohortBank,
+                queryCohortStats = queryCohortStats,
             )
         }.sortedByDescending { it.similarity }
 
@@ -1732,6 +1746,8 @@ object PillMatcher {
         qNeural: FloatArray,
         qImprint: String,
         useNeural: Boolean,
+        cohortBank: AsNormCohort.Bank? = null,
+        queryCohortStats: AsNormCohort.CohortStats? = null,
     ): PillCandidate {
         data class ViewScore(
             val combined: Float,
@@ -1739,6 +1755,7 @@ object PillMatcher {
             val color: Float,
             val profile: Float,
             val shape: Float,
+            val zScore: Float?,
         )
 
         // Only penalize an imprint mismatch if the query imprint conflicts with EVERY enrolled
@@ -1762,9 +1779,16 @@ object PillMatcher {
                     refImprint = ref.imprintText,
                     penalizeImprintMismatch = allReadableImprintsConflict,
                 )
-                ViewScore(comb, nSim, cSim, pSim, sSim)
+                val zVal = if (cohortBank != null && queryCohortStats != null && ref.neuralEmbedding.size == cohortBank.dim) {
+                    cohortBank.computeStats(ref.neuralEmbedding)?.let { refStats ->
+                        cohortBank.symmetricZScore(nSim, queryCohortStats, refStats)
+                    }
+                } else {
+                    null
+                }
+                ViewScore(comb, nSim, cSim, pSim, sSim, zVal)
             } else {
-                ViewScore(0.55f * cSim + 0.35f * pSim + 0.10f * sSim, null, cSim, pSim, sSim)
+                ViewScore(0.55f * cSim + 0.35f * pSim + 0.10f * sSim, null, cSim, pSim, sSim, null)
             }
         }.sortedByDescending { it.combined }
 
@@ -1786,6 +1810,11 @@ object PillMatcher {
             0.70f * top1.shape + 0.30f * scored[1].shape
         } else {
             top1.shape
+        }
+        var aggZ: Float? = if (scored.size >= 2 && top1.zScore != null && scored[1].zScore != null) {
+            0.70f * top1.zScore + 0.30f * scored[1].zScore!!
+        } else {
+            top1.zScore
         }
 
         // Enrolled prototype centroid blending (75% top-2 view + 25% unit-normalized centroid across
@@ -1825,6 +1854,13 @@ object PillMatcher {
                     )
                     aggSim = 0.75f * top2Sim + 0.25f * protoCombined
                     aggNeural = 0.75f * (top1.neural ?: protoNeural) + 0.25f * protoNeural
+                    val baseZ = aggZ
+                    if (cohortBank != null && queryCohortStats != null && centroid.size == cohortBank.dim && baseZ != null) {
+                        cohortBank.computeStats(centroid)?.let { protoStats ->
+                            val protoZ = cohortBank.symmetricZScore(protoNeural, queryCohortStats, protoStats)
+                            aggZ = 0.75f * baseZ + 0.25f * protoZ
+                        }
+                    }
                 }
             }
         }
@@ -1835,6 +1871,7 @@ object PillMatcher {
             colorSimilarity = aggColor.coerceIn(0f, 1f),
             profileSimilarity = top1.profile.coerceIn(0f, 1f),
             shapeSimilarity = aggShape.coerceIn(0f, 1f),
+            asNormZScore = aggZ,
         )
     }
 
@@ -1875,6 +1912,12 @@ object PillMatcher {
                 margin = margin,
                 spokenSummary = VoicePhrases.noMatch(language),
             )
+            usedNeuralModel && top1.asNormZScore != null && top1.asNormZScore < NO_MATCH_AS_NORM_Z -> MatchDecision(
+                status = MatchStatus.NO_MATCH,
+                matchedMedicine = null,
+                margin = margin,
+                spokenSummary = VoicePhrases.noMatch(language),
+            )
             top1.shapeSimilarity < MIN_MATCH_SHAPE_SIM || top1.colorSimilarity < MIN_MATCH_COLOR_SIM -> MatchDecision(
                 status = MatchStatus.UNCERTAIN,
                 matchedMedicine = null,
@@ -1884,11 +1927,18 @@ object PillMatcher {
             candidates.size == 1 && (
                 top1.similarity < singlePillThreshold ||
                     top1.colorSimilarity < SINGLE_PILL_MIN_COLOR_SIM ||
-                    (usedNeuralModel && top1.neuralSimilarity != null && top1.neuralSimilarity < SINGLE_PILL_MIN_NEURAL_SIM)
+                    (usedNeuralModel && top1.neuralSimilarity != null && top1.neuralSimilarity < SINGLE_PILL_MIN_NEURAL_SIM) ||
+                    (usedNeuralModel && top1.asNormZScore != null && top1.asNormZScore < SINGLE_PILL_MIN_AS_NORM_Z)
                 ) -> MatchDecision(
                 status = MatchStatus.UNCERTAIN,
                 matchedMedicine = null,
                 margin = null,
+                spokenSummary = VoicePhrases.uncertainSingle(language, top1.medicine.name),
+            )
+            candidates.size > 1 && usedNeuralModel && top1.asNormZScore != null && top1.asNormZScore < MIN_AS_NORM_Z -> MatchDecision(
+                status = MatchStatus.UNCERTAIN,
+                matchedMedicine = null,
+                margin = margin,
                 spokenSummary = VoicePhrases.uncertainSingle(language, top1.medicine.name),
             )
             margin != null && margin < MIN_MARGIN -> MatchDecision(

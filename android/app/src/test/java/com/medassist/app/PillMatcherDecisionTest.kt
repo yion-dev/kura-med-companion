@@ -454,4 +454,88 @@ class PillMatcherDecisionTest {
         assertEquals(1f, dG, 1e-4f)
         assertEquals(1f, dB, 1e-4f)
     }
+
+    @Test
+    fun asNormCohortAssetLoads256UnitVectorsAndComputesHigherZForDistinctMatch() {
+        val assetFile = java.io.File("src/main/assets/asnorm_cohort_256.bin")
+        assertTrue("Expected bundled AS-Norm cohort asset at ${assetFile.absolutePath}", assetFile.isFile)
+        val bank = assetFile.inputStream().use { AsNormCohort.parseBinary(it) }
+        assertEquals(256, bank.count)
+        assertEquals(OnnxPillEmbedder.ENSEMBLE_DIM, bank.dim)
+
+        // Check first and last cohort vectors are unit-normalized.
+        for (row in listOf(0, 127, 255)) {
+            var normSq = 0.0
+            val base = row * bank.dim
+            for (j in 0 until bank.dim) {
+                val v = bank.flatVectors[base + j].toDouble()
+                normSq += v * v
+            }
+            assertEquals(1.0, normSq, 1e-3)
+        }
+
+        // Synthetic cohort test: an impostor near cohort centroid gets much lower Z than an orthogonal distinctive match.
+        val dim = 16
+        val cohortVecs = (0 until 12).map { idx ->
+            FloatArray(dim) { d ->
+                when {
+                    d == 0 -> 0.85f
+                    d == (idx % 6) + 1 -> 0.52f
+                    else -> 0f
+                }
+            }
+        }
+        val syntheticBank = AsNormCohort.fromVectors(cohortVecs, topK = 6)
+        val genericQuery = FloatArray(dim) { if (it == 0) 0.90f else if (it == 1) 0.43f else 0f }
+        val distinctiveQuery = FloatArray(dim) { if (it == 14) 1f else 0f }
+        val genericStats = syntheticBank.computeStats(genericQuery)!!
+        val distinctStats = syntheticBank.computeStats(distinctiveQuery)!!
+
+        val zGeneric = syntheticBank.symmetricZScore(0.65f, genericStats, genericStats)
+        val zDistinct = syntheticBank.symmetricZScore(0.65f, distinctStats, distinctStats)
+        assertTrue("Expected distinctive Z ($zDistinct) >> generic look-alike Z ($zGeneric)", zDistinct > zGeneric + 5f)
+    }
+
+    @Test
+    fun decideMatchEnforcesAsNormZScoreGateForMultiAndSinglePillCabinets() {
+        val met = med("1", "Metformin")
+        val aml = med("2", "Amlodipine")
+
+        // Generic look-alike impostor clears raw similarity (0.58) & margin (0.12), but low AS-Norm Z (< 3.0) -> NO_MATCH.
+        val lowZImpostor = candidate(met, sim = 0.58f, colorSim = 0.90f).copy(asNormZScore = 2.4f)
+        val rejected = PillMatcher.decideMatch(
+            candidates = listOf(lowZImpostor, candidate(aml, sim = 0.44f)),
+            usedNeuralModel = true,
+        )
+        assertEquals(MatchStatus.NO_MATCH, rejected.status)
+
+        // Borderline Z (3.6 < 4.2) -> UNCERTAIN instead of false auto-match.
+        val borderline = candidate(met, sim = 0.58f, colorSim = 0.90f).copy(asNormZScore = 3.6f)
+        val uncertain = PillMatcher.decideMatch(
+            candidates = listOf(borderline, candidate(aml, sim = 0.44f)),
+            usedNeuralModel = true,
+        )
+        assertEquals(MatchStatus.UNCERTAIN, uncertain.status)
+
+        // Strong genuine Z (5.1 >= 4.2) -> MATCH!
+        val genuine = candidate(met, sim = 0.58f, colorSim = 0.90f).copy(asNormZScore = 5.1f)
+        val confirmed = PillMatcher.decideMatch(
+            candidates = listOf(genuine, candidate(aml, sim = 0.44f)),
+            usedNeuralModel = true,
+        )
+        assertEquals(MatchStatus.MATCH, confirmed.status)
+        assertEquals(met, confirmed.matchedMedicine)
+
+        // Single-pill cabinet requires stricter Z >= 4.5.
+        val singleBorderline = candidate(met, sim = 0.62f, colorSim = 0.90f).copy(asNormZScore = 4.2f)
+        assertEquals(
+            MatchStatus.UNCERTAIN,
+            PillMatcher.decideMatch(listOf(singleBorderline), usedNeuralModel = true).status,
+        )
+        val singleConfirmed = candidate(met, sim = 0.62f, colorSim = 0.90f).copy(asNormZScore = 5.0f)
+        assertEquals(
+            MatchStatus.MATCH,
+            PillMatcher.decideMatch(listOf(singleConfirmed), usedNeuralModel = true).status,
+        )
+    }
 }
