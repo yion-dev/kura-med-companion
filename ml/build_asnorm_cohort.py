@@ -79,10 +79,11 @@ def neural_crop(image: Image.Image, seg_sess: ort.InferenceSession) -> tuple[Ima
     side = int(round(min(w, h) * 0.68))
     left, top = (w - side) // 2, (h - side) // 2
     center_roi = image.crop((left, top, left + side, top + side))
+    seg_size = int(seg_sess.get_inputs()[0].shape[2])
 
     def _run(im: Image.Image):
         iw, ih = im.size
-        arr = np.asarray(im.resize((160, 160), Image.Resampling.BILINEAR), dtype=np.float32).transpose(2, 0, 1) / 255.0
+        arr = np.asarray(im.resize((seg_size, seg_size), Image.Resampling.BILINEAR), dtype=np.float32).transpose(2, 0, 1) / 255.0
         prob = seg_sess.run(["mask"], {"image": ((arr - IMAGENET_MEAN) / IMAGENET_STD)[None]})[0][0, 0]
         mask_s = (prob >= 0.45).astype(np.uint8) * 255
         mask_f = np.asarray(Image.fromarray(mask_s, mode="L").resize((iw, ih), Image.Resampling.BILINEAR)) > 127
@@ -97,8 +98,13 @@ def neural_crop(image: Image.Image, seg_sess: ort.InferenceSession) -> tuple[Ima
         sx1, sy1 = min(iw, sx0 + cside), min(ih, sy0 + cside)
         u = im.crop((sx0, sy0, sx1, sy1))
         fg = mask_f[sy0:sy1, sx0:sx1]
-        m_arr = np.asarray(u, dtype=np.uint8).copy()
-        m_arr[~fg] = np.array(NEUTRAL_BG_RGB, dtype=np.uint8)
+        prob_f = np.asarray(
+            Image.fromarray(np.clip(prob * 255.0, 0, 255).astype(np.uint8), mode="L").resize((iw, ih), Image.Resampling.BILINEAR),
+            dtype=np.float32,
+        ) / 255.0
+        alpha = np.clip((prob_f[sy0:sy1, sx0:sx1] - 0.30) / 0.30, 0.0, 1.0)[..., None]
+        bg = np.array(NEUTRAL_BG_RGB, dtype=np.float32)[None, None, :]
+        m_arr = np.clip(np.rint(np.asarray(u, dtype=np.float32) * alpha + bg * (1.0 - alpha)), 0, 255).astype(np.uint8)
         return u, Image.fromarray(m_arr, mode="RGB"), fg
 
     res = _run(center_roi) or _run(image)
@@ -175,7 +181,7 @@ def main() -> int:
     so = ort.SessionOptions()
     so.intra_op_num_threads = 4
     so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-    sess_seg = ort.InferenceSession(str(args.assets_dir / "pill_segmenter_160.onnx"), so, providers=["CPUExecutionProvider"])
+    sess_seg = ort.InferenceSession(str(args.assets_dir / "pill_segmenter_224.onnx"), so, providers=["CPUExecutionProvider"])
     sess_v6 = ort.InferenceSession(str(args.assets_dir / "mobilenet_v3_large_embedder.onnx"), so, providers=["CPUExecutionProvider"])
     sess_ds = ort.InferenceSession(str(args.assets_dir / "dinov2_vits14_280_embedder.onnx"), so, providers=["CPUExecutionProvider"])
 
@@ -187,21 +193,26 @@ def main() -> int:
 
     rows = []
     for idx, d in enumerate(selected):
+        rgb = None
         if d.name.startswith("cure_"):
             raw_cls = args.raw_cure_dir / d.name.removeprefix("cure_")
             raw_imgs = sorted(q for q in raw_cls.iterdir() if q.is_file() and q.suffix.lower() in IMAGE_EXTENSIONS) if raw_cls.is_dir() else []
             if raw_imgs:
-                with Image.open(rng.choice(raw_imgs)) as rim:
-                    u, m, fg = neural_crop(rim.convert("RGB"), sess_seg)
-                rgb = fg_gray_world_bitmap(u, m, fg)
-            else:
-                imgs = sorted(q for q in d.iterdir() if q.is_file() and q.suffix.lower() in IMAGE_EXTENSIONS)
+                try:
+                    with Image.open(rng.choice(raw_imgs)) as rim:
+                        u, m, fg = neural_crop(rim.convert("RGB"), sess_seg)
+                    rgb = fg_gray_world_bitmap(u, m, fg)
+                except Exception:
+                    rgb = None
+        if rgb is None:
+            imgs = sorted(q for q in d.iterdir() if q.is_file() and q.suffix.lower() in IMAGE_EXTENSIONS)
+            if not imgs:
+                continue
+            try:
                 with Image.open(rng.choice(imgs)) as im:
                     rgb = im.convert("RGB")
-        else:
-            imgs = sorted(q for q in d.iterdir() if q.is_file() and q.suffix.lower() in IMAGE_EXTENSIONS)
-            with Image.open(rng.choice(imgs)) as im:
-                rgb = im.convert("RGB")
+            except Exception:
+                continue
         rows.append(embed_fused(rgb, sess_v6, sess_ds))
         if (idx + 1) % 64 == 0 or idx + 1 == len(selected):
             print(f"Extracted {idx + 1}/{len(selected)} cohort embeddings", flush=True)

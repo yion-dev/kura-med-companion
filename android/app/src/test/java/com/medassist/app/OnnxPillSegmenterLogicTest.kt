@@ -86,7 +86,7 @@ class OnnxPillSegmenterLogicTest {
         val size = 160
         val lowProbs = FloatArray(size * size) { 0.15f }
         assertNull(PillMatcher.extractNeuralPillComponent(lowProbs, size, origW = 320, origH = 320))
-        assertEquals(13, PillMatcher.CURRENT_FEATURE_VERSION)
+        assertEquals(14, PillMatcher.CURRENT_FEATURE_VERSION)
     }
 
     @Test

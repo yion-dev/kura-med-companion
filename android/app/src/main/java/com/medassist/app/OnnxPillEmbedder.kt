@@ -15,9 +15,9 @@ import kotlin.math.sqrt
  * On-device dual-model CNN + DINOv2-Small ViT pill embedder powered by ONNX Runtime:
  * - Primary (fast live hover + shutter): DINOv2-Base (308px)-distilled MobileNetV3-Large v6
  *   FP16-weights (960-d, 288px, 6.06 MB, ~3.8 ms bs1 / 17.3 ms bs4)
- * - Secondary (shutter & enrollment ensemble): DINOv2-Base (308px)-distilled DINOv2-Small ViT
- *   INT8-quantized (512-d, 280px, 25.77 MB, ~314 ms bs4) trained with Direct Feature Alignment +
- *   Relational KD + EMA + XBM=4096
+ * - Secondary (shutter & enrollment ensemble): Dual-Teacher (0.6×DINOv2-Base + 0.4×DINOv2-Large-Reg)
+ *   distilled DINOv2-Small v2 ViT (res_gem, 512-d, 280px, 25.78 MB INT8, ~314 ms bs4) trained on 2.24x
+ *   expanded Segmenter-v2 CURE data with Direct Feature Alignment + Relational KD + EMA + XBM=4096
  *
  * Live CameraX hover runs ONLY the fast 960-d MobileNetV3 v6 pass (~3.8 ms).
  * Final shutter verification & pill enrollment run 4-rotation TTA on both models (288px CNN + 280px DINOv2-Small)

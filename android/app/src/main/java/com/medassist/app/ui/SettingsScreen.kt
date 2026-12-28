@@ -1760,7 +1760,7 @@ private fun PrivacyAiSettingsSubScreen(
             OpenSettingRow(
                 label = "Pill matcher",
                 value = when {
-                    OnnxPillEmbedder.isEnsembleAvailable -> "MobileNetV3 v6 + DINOv2-Small INT8"
+                    OnnxPillEmbedder.isEnsembleAvailable -> "MobileNetV3 v6 + DINOv2-Small v2 INT8"
                     OnnxPillEmbedder.isAvailable -> "MobileNetV3-Large v6 ONNX"
                     else -> "CIE Lab Fallback"
                 },

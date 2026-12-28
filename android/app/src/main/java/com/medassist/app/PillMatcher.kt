@@ -187,7 +187,7 @@ object PillMatcher {
     // Gray-World illuminant normalization (Clean Unseen 87.36% R@1 / 0.9822 AUC / 89.22% CURE / +0.0511
     // zero-overlap gap; Messy Palm/Table 87.45% / 0.9819 / 89.22% CURE / +0.0468 gap; Real Uncropped CURE
     // 96.83% Top-1 / 72.83% Auto-Match / 0.00% wrong-pill / 3.67% UnkFA) + 3.36 MB Neural Pill Segmenter.
-    const val CURRENT_FEATURE_VERSION = 13
+    const val CURRENT_FEATURE_VERSION = 14
     const val MATCH_THRESHOLD = 0.53f
     const val SINGLE_PILL_MATCH_THRESHOLD = 0.59f
     const val SINGLE_PILL_MIN_COLOR_SIM = 0.65f
@@ -201,8 +201,8 @@ object PillMatcher {
     const val MIN_MARGIN = 0.07f
     // AS-Norm cohort Z-score gates (256-pill INT8 training-only cohort, top-50 hardest impostors):
     // cuts unknown-impostor false accepts >2x while boosting 1-pill & multi-pill genuine auto-match.
-    const val MIN_AS_NORM_Z = 4.2f
-    const val SINGLE_PILL_MIN_AS_NORM_Z = 4.5f
+    const val MIN_AS_NORM_Z = 4.6f
+    const val SINGLE_PILL_MIN_AS_NORM_Z = 5.0f
     const val NO_MATCH_AS_NORM_Z = 3.0f
 
     private const val CENTER_ROI_FRACTION = 0.68f
