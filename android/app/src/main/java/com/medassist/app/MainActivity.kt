@@ -22,20 +22,25 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -60,6 +65,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -67,11 +73,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -3457,6 +3471,12 @@ private fun PillCheckResultScreen(
             accent = tokens.accentCrimson,
             headline = "DO NOT TAKE · EXPIRED",
         )
+        result.multiPillFindings.size >= 2 && result.status == MatchStatus.MATCH -> VerdictVisuals(
+            mood = AuraMood.MATCH,
+            label = "MULTI-PILL SPOTLIGHT · ${result.multiPillFindings.size} PILLS",
+            accent = tokens.accentSage,
+            headline = (result.matchedMedicine?.name ?: "MATCHED PILL").uppercase(),
+        )
         result.status == MatchStatus.MATCH -> VerdictVisuals(
             mood = AuraMood.MATCH,
             label = "MATCH",
@@ -3592,7 +3612,7 @@ private fun PillCheckResultScreen(
                             accent = tokens.accentCrimson,
                         )
                     }
-                    if (result.status != MatchStatus.MATCH || result.expiryWarning != null) {
+                    if (result.status != MatchStatus.MATCH || result.expiryWarning != null || result.multiPillFindings.size >= 2) {
                         Text(
                             text = result.spokenSummary,
                             style = MaterialTheme.typography.bodyLarge,
@@ -3666,59 +3686,67 @@ private fun PillCheckResultScreen(
                     }
                 }
 
-                val refMed = result.matchedMedicine ?: result.candidates.firstOrNull()?.medicine
-                val refPhotoPath = when {
-                    result.checkMethod == CheckMethod.BOTTLE_OCR && refMed != null && refMed.labelPhotoPath.isNotBlank() ->
-                        refMed.labelPhotoPath
-                    else -> refMed?.pillPhotos?.firstOrNull()?.filePath ?: refMed?.labelPhotoPath?.takeIf { it.isNotBlank() }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        PillPhotoImage(
-                            filePath = result.queryPhotoPath,
-                            contentDescription = if (result.checkMethod == CheckMethod.BOTTLE_OCR) {
-                                "Your captured bottle photo"
-                            } else {
-                                "Your captured pill photo"
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(148.dp)
-                                .clip(RoundedCornerShape(16.dp)),
-                        )
-                        Text(
-                            text = "YOUR PHOTO",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = tokens.textSecondary,
-                        )
+                val multiFindings = result.multiPillFindings
+                if (multiFindings.size >= 2) {
+                    MultiPillSpotlightSection(
+                        photoPath = result.queryPhotoPath,
+                        findings = multiFindings,
+                    )
+                } else {
+                    val refMed = result.matchedMedicine ?: result.candidates.firstOrNull()?.medicine
+                    val refPhotoPath = when {
+                        result.checkMethod == CheckMethod.BOTTLE_OCR && refMed != null && refMed.labelPhotoPath.isNotBlank() ->
+                            refMed.labelPhotoPath
+                        else -> refMed?.pillPhotos?.firstOrNull()?.filePath ?: refMed?.labelPhotoPath?.takeIf { it.isNotBlank() }
                     }
-                    if (!refPhotoPath.isNullOrBlank() && refMed != null && File(refPhotoPath).isFile) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
                         Column(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.weight(1f),
                         ) {
                             PillPhotoImage(
-                                filePath = refPhotoPath,
-                                contentDescription = "Saved reference photo for ${refMed.name}",
+                                filePath = result.queryPhotoPath,
+                                contentDescription = if (result.checkMethod == CheckMethod.BOTTLE_OCR) {
+                                    "Your captured bottle photo"
+                                } else {
+                                    "Your captured pill photo"
+                                },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(148.dp)
                                     .clip(RoundedCornerShape(16.dp)),
                             )
-                            val savedPrefix = if (result.checkMethod == CheckMethod.BOTTLE_OCR) "SAVED BOTTLE" else "SAVED"
                             Text(
-                                text = "$savedPrefix · ${refMed.name.uppercase()}",
+                                text = "YOUR PHOTO",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = tokens.textSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
+                        }
+                        if (!refPhotoPath.isNullOrBlank() && refMed != null && File(refPhotoPath).isFile) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                PillPhotoImage(
+                                    filePath = refPhotoPath,
+                                    contentDescription = "Saved reference photo for ${refMed.name}",
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(148.dp)
+                                        .clip(RoundedCornerShape(16.dp)),
+                                )
+                                val savedPrefix = if (result.checkMethod == CheckMethod.BOTTLE_OCR) "SAVED BOTTLE" else "SAVED"
+                                Text(
+                                    text = "$savedPrefix · ${refMed.name.uppercase()}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tokens.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }
@@ -3905,6 +3933,191 @@ private fun enrollmentStepGuide(existingPhotoCount: Int): EnrollmentStepGuide = 
         buttonText = "Add final angle",
         instruction = "Optional 5th photo under everyday room lighting for maximum match consistency.",
     )
+}
+
+@Composable
+private fun MultiPillSpotlightSection(
+    photoPath: String,
+    findings: List<DetectedPillFinding>,
+) {
+    val tokens = MedAssistThemeTokens.colors
+    val bitmap by produceState<android.graphics.Bitmap?>(initialValue = null, key1 = photoPath) {
+        value = withContext(Dispatchers.IO) {
+            val file = File(photoPath)
+            if (file.isFile) PillMatcher.loadOrientedBitmap(file, maxDimension = 960) else null
+        }
+    }
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(
+            text = "SPOTLIGHT MAP · ${findings.size} PILLS DETECTED",
+            style = MaterialTheme.typography.labelSmall,
+            color = tokens.textSecondary,
+        )
+
+        val bmp = bitmap
+        if (bmp != null) {
+            val imgAspect = (bmp.width.toFloat() / max(1, bmp.height).toFloat()).coerceIn(0.75f, 1.6f)
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(imgAspect)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color.Black),
+            ) {
+                val boxW = constraints.maxWidth.toFloat()
+                val boxH = constraints.maxHeight.toFloat()
+                val scale = min(boxW / max(1, bmp.width), boxH / max(1, bmp.height))
+                val drawW = bmp.width * scale
+                val drawH = bmp.height * scale
+                val offsetX = (boxW - drawW) * 0.5f
+                val offsetY = (boxH - drawH) * 0.5f
+
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = "Annotated photo highlighting ${findings.size} pills",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    // Subtle veil so the colored spotlight rings stand out sharply on any table/palm.
+                    drawRect(color = Color.Black.copy(alpha = 0.24f))
+                    findings.forEach { finding ->
+                        val ringColor = when (finding.status) {
+                            MatchStatus.MATCH -> tokens.accentSage
+                            MatchStatus.WRONG_MEDICINE, MatchStatus.NO_MATCH -> tokens.accentCrimson
+                            MatchStatus.UNCERTAIN -> tokens.accentAmber
+                        }
+                        val cx = offsetX + ((finding.normLeft + finding.normRight) * 0.5f) * drawW
+                        val cy = offsetY + ((finding.normTop + finding.normBottom) * 0.5f) * drawH
+                        val bw = (finding.normRight - finding.normLeft) * drawW
+                        val bh = (finding.normBottom - finding.normTop) * drawH
+                        val radius = max(22.dp.toPx(), max(bw, bh) * 0.62f)
+                        drawCircle(
+                            color = ringColor.copy(alpha = 0.22f),
+                            radius = radius + 6.dp.toPx(),
+                            center = Offset(cx, cy),
+                        )
+                        drawCircle(
+                            color = ringColor,
+                            radius = radius,
+                            center = Offset(cx, cy),
+                            style = Stroke(width = 3.dp.toPx()),
+                        )
+                    }
+                }
+
+                // Numbered pill markers positioned beside each spotlight circle.
+                findings.forEachIndexed { idx, finding ->
+                    val badgeColor = when (finding.status) {
+                        MatchStatus.MATCH -> tokens.accentSage
+                        MatchStatus.WRONG_MEDICINE, MatchStatus.NO_MATCH -> tokens.accentCrimson
+                        MatchStatus.UNCERTAIN -> tokens.accentAmber
+                    }
+                    val cx = offsetX + ((finding.normLeft + finding.normRight) * 0.5f) * drawW
+                    val cy = offsetY + finding.normTop * drawH
+                    Surface(
+                        shape = CircleShape,
+                        color = badgeColor,
+                        border = BorderStroke(1.5.dp, Color.Black.copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .offset {
+                                IntOffset(
+                                    (cx - 14f).roundToInt().coerceIn(8, max(8, boxW.toInt() - 40)),
+                                    (cy - 28f).roundToInt().coerceIn(8, max(8, boxH.toInt() - 40)),
+                                )
+                            }
+                            .size(26.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "${idx + 1}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (tokens.isLight) Color.White else Color.Black,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            findings.forEachIndexed { idx, finding ->
+                val accent = when (finding.status) {
+                    MatchStatus.MATCH -> tokens.accentSage
+                    MatchStatus.WRONG_MEDICINE, MatchStatus.NO_MATCH -> tokens.accentCrimson
+                    MatchStatus.UNCERTAIN -> tokens.accentAmber
+                }
+                val titleText = when (finding.status) {
+                    MatchStatus.MATCH -> finding.matchedMedicine?.name ?: "Matched pill"
+                    MatchStatus.WRONG_MEDICINE -> "Wrong: ${finding.matchedMedicine?.name ?: "Other medicine"}"
+                    MatchStatus.UNCERTAIN -> finding.topCandidate?.medicine?.name?.let { "Not sure (closest: $it)" }
+                        ?: "Not sure — hold closer by itself"
+                    MatchStatus.NO_MATCH -> "Unknown pill — hold closer by itself"
+                }
+                val badgeText = when (finding.status) {
+                    MatchStatus.MATCH -> "MATCH"
+                    MatchStatus.WRONG_MEDICINE -> "WRONG"
+                    MatchStatus.UNCERTAIN -> "NOT SURE"
+                    MatchStatus.NO_MATCH -> "UNKNOWN"
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = tokens.surfaceCard,
+                    border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = accent,
+                            modifier = Modifier.size(28.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "${idx + 1}",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = if (tokens.isLight) Color.White else Color.Black,
+                                )
+                            }
+                        }
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(
+                                text = titleText,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = tokens.textPrimary,
+                            )
+                            val sub = listOfNotNull(
+                                finding.positionLabel,
+                                finding.matchedMedicine?.dose?.takeIf { it.isNotBlank() },
+                            ).joinToString(" · ")
+                            Text(
+                                text = sub,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = tokens.textSecondary,
+                            )
+                        }
+                        Text(
+                            text = badgeText,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = accent,
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 private data class VerdictVisuals(

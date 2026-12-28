@@ -566,4 +566,50 @@ class PillMatcherDecisionTest {
         assertTrue("Expected PD 155 match ($sameStrength) > wrong strength ($wrongStrength) by >0.20", sameStrength - wrongStrength > 0.20f)
         assertEquals(noImprint, brandOnly, 1e-4f)
     }
+
+    @Test
+    fun multiPillComponentExtractionAndSpotlightSummaryHandleFourSeparatedPills() {
+        val size = 224
+        val mask = BooleanArray(size * size)
+        // Draw 4 separated circular pills in the 4 quadrants of a 224x224 segmenter mask.
+        val centers = listOf(56 to 56, 168 to 56, 56 to 168, 168 to 168)
+        val radius = 20
+        for ((cx, cy) in centers) {
+            for (y in (cy - radius)..(cy + radius)) {
+                for (x in (cx - radius)..(cx + radius)) {
+                    val dx = x - cx
+                    val dy = y - cy
+                    if (dx * dx + dy * dy <= radius * radius) {
+                        mask[y * size + x] = true
+                    }
+                }
+            }
+        }
+        val boxes = PillMatcher.findAllPillComponents(
+            mask = mask,
+            workW = size,
+            workH = size,
+            minFillRatio = 0.24f,
+            minAreaRatio = 0.007f,
+            maxComponents = 5,
+        )
+        assertEquals(4, boxes.size)
+
+        assertEquals("Top left", PillMatcher.positionLabelFor(0.25f, 0.25f))
+        assertEquals("Center", PillMatcher.positionLabelFor(0.50f, 0.50f))
+        assertEquals("Bottom right", PillMatcher.positionLabelFor(0.75f, 0.75f))
+
+        val met = med("1", "Metformin")
+        val aml = med("2", "Amlodipine")
+        val findings = listOf(
+            DetectedPillFinding(0.15f, 0.15f, 0.35f, 0.35f, "Top left", MatchStatus.MATCH, met, candidate(met, 0.85f), 0.85f),
+            DetectedPillFinding(0.65f, 0.15f, 0.85f, 0.35f, "Top right", MatchStatus.UNCERTAIN, null, candidate(aml, 0.52f), 0.52f),
+            DetectedPillFinding(0.15f, 0.65f, 0.35f, 0.85f, "Bottom left", MatchStatus.NO_MATCH, null, null, 0.30f),
+        )
+        val (status, primary, summary) = PillMatcher.summarizeMultiPillFindings(findings)
+        assertEquals(MatchStatus.MATCH, status)
+        assertEquals(met, primary)
+        assertTrue(summary.contains("Metformin (top left)"))
+        assertTrue(summary.contains("2 pills looked unclear"))
+    }
 }

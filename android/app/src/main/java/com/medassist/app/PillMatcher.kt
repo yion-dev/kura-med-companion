@@ -49,6 +49,7 @@ data class PillCropResult(
     val foregroundMask: BooleanArray? = null,
     val maskSize: Int = 0,
     val majorAxisDeg: Float = 0f,
+    val detectedPillCount: Int = 1,
 )
 
 data class ExtractedPillPhoto(
@@ -105,6 +106,18 @@ data class RecognizedPackInfo(
     val expiryWarning: String? = null,
 )
 
+data class DetectedPillFinding(
+    val normLeft: Float,
+    val normTop: Float,
+    val normRight: Float,
+    val normBottom: Float,
+    val positionLabel: String,
+    val status: MatchStatus,
+    val matchedMedicine: Medicine?,
+    val topCandidate: PillCandidate?,
+    val confidence: Float,
+)
+
 data class PillCheckResult(
     val queryPhotoPath: String,
     val status: MatchStatus,
@@ -119,6 +132,7 @@ data class PillCheckResult(
     val updatedMedicines: List<Medicine>? = null,
     val recognizedPack: RecognizedPackInfo? = null,
     val expiryWarning: String? = null,
+    val multiPillFindings: List<DetectedPillFinding> = emptyList(),
 )
 
 data class MatchDecision(
@@ -485,7 +499,7 @@ object PillMatcher {
         )
     }
 
-    private data class PillComponentBox(
+    internal data class PillComponentBox(
         val minX: Int,
         val maxX: Int,
         val minY: Int,
@@ -570,34 +584,25 @@ object PillMatcher {
         return -angle
     }
 
-    private fun buildCropFromNeuralProbMask(
+    private fun buildCropFromComponentBox(
         bitmap: Bitmap,
         probs: FloatArray,
         maskSize: Int,
+        box: PillComponentBox,
         padRatio: Float,
-    ): PillCropResult? {
-        if (probs.size != maskSize * maskSize) return null
+        detectedPillCount: Int = 1,
+    ): PillCropResult {
         val origW = bitmap.width
         val origH = bitmap.height
-        val mask = BooleanArray(probs.size) { probs[it] >= 0.45f }
-        val bestBox = findBestPillComponent(
-            mask = mask,
-            workW = maskSize,
-            workH = maskSize,
-            minFillRatio = 0.22f,
-            pixelScaleX = origW.toDouble() / maskSize,
-            pixelScaleY = origH.toDouble() / maskSize,
-        ) ?: return null
-
         val invScaleX = origW.toFloat() / maskSize
         val invScaleY = origH.toFloat() / maskSize
         val scaleX = maskSize.toFloat() / origW
         val scaleY = maskSize.toFloat() / origH
 
-        val fx = bestBox.minX * invScaleX
-        val fy = bestBox.minY * invScaleY
-        val fbw = (bestBox.maxX - bestBox.minX + 1) * invScaleX
-        val fbh = (bestBox.maxY - bestBox.minY + 1) * invScaleY
+        val fx = box.minX * invScaleX
+        val fy = box.minY * invScaleY
+        val fbw = (box.maxX - box.minX + 1) * invScaleX
+        val fbh = (box.maxY - box.minY + 1) * invScaleY
 
         val side = min(max(fbw, fbh) * (1f + 2f * padRatio), min(origW, origH).toFloat())
         val cx = fx + fbw / 2f
@@ -614,7 +619,7 @@ object PillMatcher {
         // Segmenter v2 (224x224) mask is tight and halo-free; bilinearly interpolate probabilities
         // restricted to the winning component (+1px rim guard) to eliminate nearest-neighbor staircase
         // edges while strictly zeroing out any edge distractor pills or palm skin.
-        val dilatedComp = dilateComponentMask(bestBox.componentMask, maskSize, maskSize, radius = 1)
+        val dilatedComp = dilateComponentMask(box.componentMask, maskSize, maskSize, radius = 1)
         val maskedBitmap = applyNeuralBilinearMask(
             cropped = croppedBitmap,
             cropX = x1,
@@ -635,7 +640,7 @@ object PillMatcher {
             for (mx in 0 until fgSize) {
                 val origX = x1 + (mx + 0.5f) * cropW / fgSize
                 val wx = (origX * scaleX).toInt().coerceIn(0, maskSize - 1)
-                if (bestBox.componentMask[wy * maskSize + wx]) {
+                if (box.componentMask[wy * maskSize + wx]) {
                     fgMask[my * fgSize + mx] = true
                     fgCount++
                 }
@@ -647,10 +652,40 @@ object PillMatcher {
             maskedBitmap = maskedBitmap,
             cropped = true,
             areaRatio = areaRatio,
-            aspectRatio = bestBox.aspect,
+            aspectRatio = box.aspect,
             foregroundMask = if (fgCount >= 40) fgMask else null,
             maskSize = fgSize,
-            majorAxisDeg = bestBox.majorAxisDeg,
+            majorAxisDeg = box.majorAxisDeg,
+            detectedPillCount = detectedPillCount,
+        )
+    }
+
+    private fun buildCropFromNeuralProbMask(
+        bitmap: Bitmap,
+        probs: FloatArray,
+        maskSize: Int,
+        padRatio: Float,
+    ): PillCropResult? {
+        if (probs.size != maskSize * maskSize) return null
+        val origW = bitmap.width
+        val origH = bitmap.height
+        val mask = BooleanArray(probs.size) { probs[it] >= 0.45f }
+        val allBoxes = findAllPillComponents(
+            mask = mask,
+            workW = maskSize,
+            workH = maskSize,
+            minFillRatio = 0.22f,
+            pixelScaleX = origW.toDouble() / maskSize,
+            pixelScaleY = origH.toDouble() / maskSize,
+        )
+        val bestBox = allBoxes.firstOrNull() ?: return null
+        return buildCropFromComponentBox(
+            bitmap = bitmap,
+            probs = probs,
+            maskSize = maskSize,
+            box = bestBox,
+            padRatio = padRatio,
+            detectedPillCount = allBoxes.size,
         )
     }
 
@@ -814,20 +849,21 @@ object PillMatcher {
         return dilated
     }
 
-    private fun findBestPillComponent(
+    internal fun findAllPillComponents(
         mask: BooleanArray,
         workW: Int,
         workH: Int,
         minFillRatio: Float,
         pixelScaleX: Double = 1.0,
         pixelScaleY: Double = 1.0,
-    ): PillComponentBox? {
+        minAreaRatio: Float = 0.005f,
+        maxComponents: Int = 5,
+    ): List<PillComponentBox> {
         val visited = BooleanArray(mask.size)
         val queue = IntArray(mask.size)
         val imgArea = (workW * workH).toFloat()
 
-        var bestScore = -1f
-        var bestBox: PillComponentBox? = null
+        val scored = mutableListOf<Pair<Float, PillComponentBox>>()
 
         for (start in mask.indices) {
             if (!mask[start] || visited[start]) continue
@@ -883,7 +919,7 @@ object PillMatcher {
             }
 
             val areaRatio = count / imgArea
-            if (areaRatio < 0.005f || areaRatio > 0.75f) continue
+            if (areaRatio < minAreaRatio || areaRatio > 0.75f) continue
 
             val bw = maxX - minX + 1
             val bh = maxY - minY + 1
@@ -920,32 +956,46 @@ object PillMatcher {
             val sizeWeight = min(1f, sqrt(areaRatio / 0.04f))
             val score = fillRatio * centrality * sizeWeight * (if (touches > 0) 0.7f else 1f)
 
-            if (score > bestScore) {
-                bestScore = score
-                val compMask = BooleanArray(mask.size)
-                for (i in 0 until tail) {
-                    compMask[queue[i]] = true
-                }
-                // Fill interior holes along each row inside the pill silhouette (e.g. specular highlight / imprint).
-                for (ry in minY..maxY) {
-                    val rowBase = ry * workW
-                    var left = -1
-                    var right = -1
-                    for (rx in minX..maxX) {
-                        if (compMask[rowBase + rx]) {
-                            if (left < 0) left = rx
-                            right = rx
-                        }
-                    }
-                    if (left >= 0 && right > left) {
-                        for (rx in left..right) compMask[rowBase + rx] = true
-                    }
-                }
-                bestBox = PillComponentBox(minX, maxX, minY, maxY, aspect, majorAxisDeg, compMask)
+            val compMask = BooleanArray(mask.size)
+            for (i in 0 until tail) {
+                compMask[queue[i]] = true
             }
+            // Fill interior holes along each row inside the pill silhouette (e.g. specular highlight / imprint).
+            for (ry in minY..maxY) {
+                val rowBase = ry * workW
+                var left = -1
+                var right = -1
+                for (rx in minX..maxX) {
+                    if (compMask[rowBase + rx]) {
+                        if (left < 0) left = rx
+                        right = rx
+                    }
+                }
+                if (left >= 0 && right > left) {
+                    for (rx in left..right) compMask[rowBase + rx] = true
+                }
+            }
+            scored.add(score to PillComponentBox(minX, maxX, minY, maxY, aspect, majorAxisDeg, compMask))
         }
-        return bestBox
+        return scored.sortedByDescending { it.first }.take(maxComponents).map { it.second }
     }
+
+    private fun findBestPillComponent(
+        mask: BooleanArray,
+        workW: Int,
+        workH: Int,
+        minFillRatio: Float,
+        pixelScaleX: Double = 1.0,
+        pixelScaleY: Double = 1.0,
+    ): PillComponentBox? = findAllPillComponents(
+        mask = mask,
+        workW = workW,
+        workH = workH,
+        minFillRatio = minFillRatio,
+        pixelScaleX = pixelScaleX,
+        pixelScaleY = pixelScaleY,
+        maxComponents = 1,
+    ).firstOrNull()
 
     fun extractFromFile(context: Context, file: File): ExtractedPillPhoto? {
         val bitmap = loadOrientedBitmap(file) ?: return null
@@ -1587,6 +1637,216 @@ object PillMatcher {
         )
     }
 
+    internal fun positionLabelFor(cx: Float, cy: Float): String {
+        val row = when {
+            cy < 0.36f -> "Top"
+            cy > 0.64f -> "Bottom"
+            else -> ""
+        }
+        val col = when {
+            cx < 0.36f -> "left"
+            cx > 0.64f -> "right"
+            else -> ""
+        }
+        return when {
+            row.isNotEmpty() && col.isNotEmpty() -> "$row $col"
+            row.isNotEmpty() -> "$row center"
+            col.isNotEmpty() -> col.replaceFirstChar { it.uppercaseChar() }
+            else -> "Center"
+        }
+    }
+
+    internal fun summarizeMultiPillFindings(
+        findings: List<DetectedPillFinding>,
+        expectedMedicineIds: Set<String> = emptySet(),
+        expectedNames: List<String> = emptyList(),
+    ): Triple<MatchStatus, Medicine?, String> {
+        val matched = findings.filter { it.status == MatchStatus.MATCH && it.matchedMedicine != null }
+        val wrong = findings.filter { it.status == MatchStatus.WRONG_MEDICINE && it.matchedMedicine != null }
+        val unclearCount = findings.count { it.status == MatchStatus.UNCERTAIN || it.status == MatchStatus.NO_MATCH }
+
+        val summary = when {
+            matched.isNotEmpty() -> {
+                val foundList = matched.joinToString(", ") { f ->
+                    "${f.matchedMedicine!!.name} (${f.positionLabel.lowercase()})"
+                }
+                val suffix = when {
+                    expectedMedicineIds.isNotEmpty() && (wrong.isNotEmpty() || unclearCount > 0) -> {
+                        val otherCount = wrong.size + unclearCount
+                        " $otherCount other pill${if (otherCount == 1) "" else "s"} in the photo ${if (otherCount == 1) "is" else "are"} not part of this reminder."
+                    }
+                    unclearCount > 0 ->
+                        " $unclearCount pill${if (unclearCount == 1) "" else "s"} looked unclear — hold ${if (unclearCount == 1) "it" else "them"} closer one at a time to confirm."
+                    else -> ""
+                }
+                "Checked ${findings.size} pills. Matched $foundList.$suffix"
+            }
+            wrong.isNotEmpty() -> {
+                val wrongList = wrong.joinToString(", ") { f ->
+                    "${f.matchedMedicine!!.name} (${f.positionLabel.lowercase()})"
+                }
+                val expText = if (expectedNames.isNotEmpty()) " Reminder expects ${expectedNames.joinToString(", ")}." else ""
+                "Checked ${findings.size} pills, but found wrong medicine: $wrongList.$expText"
+            }
+            else ->
+                "I see ${findings.size} pills, but none matched clearly at this distance. Hold 1 pill closer by itself to confirm."
+        }
+
+        val overallStatus = when {
+            matched.isNotEmpty() -> MatchStatus.MATCH
+            wrong.isNotEmpty() -> MatchStatus.WRONG_MEDICINE
+            else -> MatchStatus.UNCERTAIN
+        }
+        val primaryMed = matched.firstOrNull()?.matchedMedicine ?: wrong.firstOrNull()?.matchedMedicine
+        return Triple(overallStatus, primaryMed, summary)
+    }
+
+    private fun tryMatchMultiplePills(
+        context: Context,
+        queryFile: File,
+        activeMedicines: List<Medicine>,
+        upgradedMedicines: List<Medicine>?,
+        enrolled: List<Medicine>,
+        expectedMedicineIds: Set<String>,
+        language: AppLanguage,
+    ): PillCheckResult? {
+        val fullBitmap = loadOrientedBitmap(queryFile) ?: return null
+        try {
+            val probs = OnnxPillSegmenter.segment(context, fullBitmap) ?: return null
+            val maskSize = OnnxPillSegmenter.currentInputSize
+            if (probs.size != maskSize * maskSize) return null
+            val mask = BooleanArray(probs.size) { probs[it] >= 0.45f }
+            val boxes = findAllPillComponents(
+                mask = mask,
+                workW = maskSize,
+                workH = maskSize,
+                minFillRatio = 0.24f,
+                pixelScaleX = fullBitmap.width.toDouble() / maskSize,
+                pixelScaleY = fullBitmap.height.toDouble() / maskSize,
+                minAreaRatio = 0.007f,
+                maxComponents = 5,
+            )
+            // Single pill (or none): delegate cleanly to the exact 1-pill pipeline (zero regression).
+            if (boxes.size < 2) return null
+
+            // Order pills top-to-bottom (in 3 horizontal bands), then left-to-right for natural reading.
+            val orderedBoxes = boxes.sortedWith(
+                compareBy<PillComponentBox> { ((it.minY + it.maxY) / 2f / maskSize * 3f).toInt() }
+                    .thenBy { (it.minX + it.maxX) / 2f },
+            )
+            val quality = assessQuality(fullBitmap)
+            val expectedNames = activeMedicines.filter { it.id in expectedMedicineIds }.map { it.name }
+            var usedNeuralAny = false
+            val findings = mutableListOf<DetectedPillFinding>()
+            var bestOverallCandidates: List<PillCandidate> = emptyList()
+            var bestTopSim = -1f
+
+            for (box in orderedBoxes) {
+                val crop = buildCropFromComponentBox(
+                    bitmap = fullBitmap,
+                    probs = probs,
+                    maskSize = maskSize,
+                    box = box,
+                    padRatio = 0.20f,
+                    detectedPillCount = orderedBoxes.size,
+                )
+                try {
+                    val (qColor, qRadial) = computeFeatures(crop)
+                    val balancedMasked = buildForegroundGrayWorldBitmap(crop)
+                    val qNeural = try {
+                        OnnxPillEmbedder.embedRotationInvariant(context, balancedMasked) ?: FloatArray(0)
+                    } finally {
+                        if (balancedMasked !== crop.maskedBitmap && !balancedMasked.isRecycled) balancedMasked.recycle()
+                    }
+                    val qImprint = extractImprintFromBitmap(
+                        croppedPill = crop.bitmap,
+                        aspectRatio = crop.aspectRatio,
+                        majorAxisDeg = crop.majorAxisDeg,
+                        context = context,
+                    )
+                    val useNeuralForAll = qNeural.isNotEmpty() && enrolled.all { med ->
+                        med.pillPhotos.any { isNeuralSizeCompatible(qNeural.size, it.neuralEmbedding.size) }
+                    }
+                    if (useNeuralForAll) usedNeuralAny = true
+                    val cohortBank = if (useNeuralForAll && qNeural.size == OnnxPillEmbedder.ENSEMBLE_DIM) {
+                        AsNormCohort.load(context)
+                    } else {
+                        null
+                    }
+                    val queryCohortStats = cohortBank?.computeStats(qNeural)
+                    val candidates = enrolled.map { medicine ->
+                        scoreMedicineViews(
+                            medicine = medicine,
+                            photos = medicine.pillPhotos,
+                            qColor = qColor,
+                            qRadial = qRadial,
+                            qAspect = crop.aspectRatio,
+                            qNeural = qNeural,
+                            qImprint = qImprint,
+                            useNeural = useNeuralForAll,
+                            cohortBank = cohortBank,
+                            queryCohortStats = queryCohortStats,
+                        )
+                    }.sortedByDescending { it.similarity }
+
+                    val decision = decideMatch(
+                        candidates = candidates,
+                        usedNeuralModel = useNeuralForAll,
+                        expectedMedicineIds = expectedMedicineIds,
+                        expectedMedicineNames = expectedNames,
+                        language = language,
+                    )
+                    val normL = (box.minX.toFloat() / maskSize).coerceIn(0f, 1f)
+                    val normT = (box.minY.toFloat() / maskSize).coerceIn(0f, 1f)
+                    val normR = ((box.maxX + 1).toFloat() / maskSize).coerceIn(0f, 1f)
+                    val normB = ((box.maxY + 1).toFloat() / maskSize).coerceIn(0f, 1f)
+                    val topCand = candidates.firstOrNull()
+                    if ((topCand?.similarity ?: -1f) > bestTopSim) {
+                        bestTopSim = topCand?.similarity ?: -1f
+                        bestOverallCandidates = candidates.take(3)
+                    }
+                    findings.add(
+                        DetectedPillFinding(
+                            normLeft = normL,
+                            normTop = normT,
+                            normRight = normR,
+                            normBottom = normB,
+                            positionLabel = positionLabelFor((normL + normR) * 0.5f, (normT + normB) * 0.5f),
+                            status = decision.status,
+                            matchedMedicine = decision.matchedMedicine,
+                            topCandidate = topCand,
+                            confidence = topCand?.similarity ?: 0f,
+                        ),
+                    )
+                } finally {
+                    if (crop.maskedBitmap !== crop.bitmap && !crop.maskedBitmap.isRecycled) crop.maskedBitmap.recycle()
+                    if (!crop.bitmap.isRecycled) crop.bitmap.recycle()
+                }
+            }
+
+            val (overallStatus, primaryMed, spokenSummary) = summarizeMultiPillFindings(
+                findings = findings,
+                expectedMedicineIds = expectedMedicineIds,
+                expectedNames = expectedNames,
+            )
+            return PillCheckResult(
+                queryPhotoPath = queryFile.absolutePath,
+                status = overallStatus,
+                matchedMedicine = primaryMed,
+                margin = null,
+                candidates = bestOverallCandidates,
+                quality = quality,
+                cropped = true,
+                usedNeuralModel = usedNeuralAny,
+                spokenSummary = spokenSummary,
+                updatedMedicines = upgradedMedicines,
+                multiPillFindings = findings,
+            )
+        } finally {
+            if (!fullBitmap.isRecycled) fullBitmap.recycle()
+        }
+    }
+
     fun matchQuery(
         context: Context,
         queryFile: File,
@@ -1595,6 +1855,24 @@ object PillMatcher {
         language: AppLanguage = AppLanguage.ENGLISH,
         liveBurstEma: LiveFeatureAccumulator? = null,
     ): PillCheckResult? {
+        val upgradedMedicines = upgradeLegacyFeaturesIfNeeded(context, medicines)
+        val activeMedicines = upgradedMedicines ?: medicines
+        val enrolled = activeMedicines.filter { it.pillPhotos.isNotEmpty() }
+
+        // Hybrid Multi-Pill Spotlight: if 2-5 separated pills are in frame, spotlight & verify
+        // each pill in place on the full photo; for 1 pill, fall straight through to 1-pill path.
+        if (enrolled.isNotEmpty()) {
+            tryMatchMultiplePills(
+                context = context,
+                queryFile = queryFile,
+                activeMedicines = activeMedicines,
+                upgradedMedicines = upgradedMedicines,
+                enrolled = enrolled,
+                expectedMedicineIds = expectedMedicineIds,
+                language = language,
+            )?.let { return it }
+        }
+
         val extracted = extractFromFile(context, queryFile) ?: return null
         // Quality-aware fusion: if tapping the shutter shook the phone (blurry or missed crop)
         // while live hover had already locked steady frames, lean more on the clean live burst EMA.
@@ -1618,9 +1896,6 @@ object PillMatcher {
         val qImprint = extracted.pillPhoto.imprintText
         val hasQueryNeural = qNeural.isNotEmpty()
 
-        val upgradedMedicines = upgradeLegacyFeaturesIfNeeded(context, medicines)
-        val activeMedicines = upgradedMedicines ?: medicines
-        val enrolled = activeMedicines.filter { it.pillPhotos.isNotEmpty() }
         if (enrolled.isEmpty()) {
             return PillCheckResult(
                 queryPhotoPath = queryFile.absolutePath,

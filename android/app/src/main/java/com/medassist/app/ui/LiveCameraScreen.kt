@@ -770,24 +770,30 @@ fun LiveCameraScreen(
                             LiveCameraMode.PILL_CAPTURE -> {
                                 val frame = PillMatcher.assessLivePillFrame(upright)
                                 try {
-                                    if (frame.signal == LiveFrameSignal.READY) {
+                                    val multiPillDetected = frame.cropResult.cropped && frame.cropResult.detectedPillCount >= 2
+                                    if (frame.signal == LiveFrameSignal.READY && !multiPillDetected) {
                                         transientMissCount = 0
                                     } else {
                                         transientMissCount++
                                     }
-                                    if (frame.signal == LiveFrameSignal.READY || transientMissCount >= 2) {
-                                        val next = when (frame.signal) {
-                                            LiveFrameSignal.READY -> LiveOverlayUiState(
+                                    if ((frame.signal == LiveFrameSignal.READY && !multiPillDetected) || transientMissCount >= 2) {
+                                        val next = when {
+                                            multiPillDetected -> LiveOverlayUiState(
+                                                reticle = ReticleState.WARNING,
+                                                badge = "MULTIPLE PILLS (${frame.cropResult.detectedPillCount})",
+                                                hint = "Place just 1 pill inside the ring to enroll",
+                                            )
+                                            frame.signal == LiveFrameSignal.READY -> LiveOverlayUiState(
                                                 reticle = ReticleState.LOCKED_GREEN,
                                                 badge = "PILL LOCKED · READY",
                                                 hint = "Tap the green shutter to capture",
                                             )
-                                            LiveFrameSignal.WARNING -> LiveOverlayUiState(
+                                            frame.signal == LiveFrameSignal.WARNING -> LiveOverlayUiState(
                                                 reticle = ReticleState.WARNING,
                                                 badge = "ADJUST LIGHTING",
                                                 hint = frame.message,
                                             )
-                                            LiveFrameSignal.SEARCHING -> LiveOverlayUiState(
+                                            else -> LiveOverlayUiState(
                                                 reticle = ReticleState.SEARCHING,
                                                 badge = "CENTER PILL",
                                                 hint = frame.message,
