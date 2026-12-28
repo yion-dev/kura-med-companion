@@ -170,8 +170,29 @@ class _SDPADinoAttention(nn.Module):
         return self.proj_drop(self.proj(out.transpose(1, 2).reshape(b, n, c)))
 
 
+class ResidualGeM1d(nn.Module):
+    """Residual Generalized Mean Pooling over ViT patch tokens (ONNX-friendly, spotlights debossed imprints)."""
+
+    def __init__(self, p: float = 3.0, init_alpha: float = 0.20, eps: float = 1e-6) -> None:
+        super().__init__()
+        self.p = nn.Parameter(torch.tensor([p], dtype=torch.float32))
+        self.alpha = nn.Parameter(torch.tensor([init_alpha], dtype=torch.float32))
+        self.eps = eps
+
+    def forward(self, tokens: torch.Tensor) -> torch.Tensor:
+        # tokens: [B, N_patches, C]
+        avg = tokens.mean(dim=1)
+        pos = F.relu(tokens)
+        pos_avg = pos.mean(dim=1)
+        p = self.p.clamp(1.5, 5.0)
+        pos_f = pos.float().clamp(min=self.eps)
+        gem = pos_f.pow(p.float()).mean(dim=1).pow(1.0 / p.float()).to(tokens.dtype)
+        alpha = self.alpha.clamp(-0.25, 1.0).to(tokens.dtype)
+        return avg + alpha * (gem - pos_avg)
+
+
 class DinoV2BNNeckBackbone(nn.Module):
-    """DINOv2 Vision Transformer teacher with [CLS + Patch-Mean] 768->512 BNNeck and PyTorch SDPA."""
+    """DINOv2 (standard or *_reg) Vision Transformer with [CLS + Patch-Pool] BNNeck and PyTorch SDPA."""
 
     def __init__(
         self,
@@ -181,11 +202,13 @@ class DinoV2BNNeckBackbone(nn.Module):
         embed_dim: int = 512,
         neck_dropout: float = 0.15,
         unfreeze_blocks: int = 6,
+        patch_pooling: str = "mean",
     ) -> None:
         super().__init__()
         self.backbone_name = backbone_name
         self.multiscale = False
         self.unfreeze_blocks = max(1, int(unfreeze_blocks))
+        self.patch_pooling = patch_pooling
 
         hub_dir = Path.home() / ".cache" / "torch" / "hub" / "facebookresearch_dinov2_main"
         if hub_dir.is_dir():
@@ -197,7 +220,9 @@ class DinoV2BNNeckBackbone(nn.Module):
         for blk in self.encoder.blocks:
             blk.attn = _SDPADinoAttention(blk.attn)
 
-        in_features = int(self.encoder.embed_dim) * 2  # concat(CLS, mean(patch_tokens))
+        self.patch_gem: nn.Module | None = ResidualGeM1d(p=3.0, init_alpha=0.20) if patch_pooling == "res_gem" else None
+
+        in_features = int(self.encoder.embed_dim) * 2  # concat(CLS, pooled(patch_tokens))
         if embed_dim > 0:
             bn = nn.BatchNorm1d(embed_dim)
             nn.init.constant_(bn.bias, 0.0)
@@ -232,8 +257,9 @@ class DinoV2BNNeckBackbone(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         feats = self.encoder.forward_features(x)
         cls_tok = feats["x_norm_clstoken"]
-        patch_mean = feats["x_norm_patchtokens"].mean(dim=1)
-        combined = torch.cat([cls_tok, patch_mean], dim=1)
+        patches = feats["x_norm_patchtokens"]
+        patch_pooled = self.patch_gem(patches) if self.patch_gem is not None else patches.mean(dim=1)
+        combined = torch.cat([cls_tok, patch_pooled], dim=1)
         return self.neck(combined)
 
 
@@ -281,6 +307,7 @@ def load_backbone_from_checkpoint(checkpoint_path: Path) -> tuple[nn.Module, dic
             embed_dim=embed_dim or 512,
             neck_dropout=0.0,
             unfreeze_blocks=int(meta.get("unfreeze_blocks", 6)),
+            patch_pooling=str(meta.get("patch_pooling", "mean")),
         )
     else:
         model = TimmBNNeckBackbone(
@@ -643,43 +670,81 @@ class PillMaskBackgroundAugment:
         return Image.fromarray(np.clip(blended, 0.0, 255.0).astype(np.uint8))
 
 
-def build_train_transform(image_size: int = 224, bg_aug_prob: float = 0.28) -> transforms.Compose:
+class ForegroundGrayWorldTransform:
+    """Exact train/eval match to Android PillMatcher.buildForegroundGrayWorldBitmap.
+
+    Estimates clamped [0.80, 1.25] 60/40 Gray-World channel gains and applies them strictly to
+    foreground pill pixels while preserving exact ImageNet-mean neutral gray (124, 116, 104).
+    """
+
+    def __call__(self, img: Image.Image) -> Image.Image:
+        arr = np.asarray(img, dtype=np.float32)
+        bg = np.array(NEUTRAL_BG_RGB, dtype=np.float32)
+        fg = np.abs(arr - bg).max(axis=2) > 4.0
+        if not fg.any():
+            return img
+        # Match Android's unmasked/frame-level mean gain estimation (stabilizes tungsten vs LED cast)
+        means = arr.mean(axis=(0, 1))
+        gray = float(means.mean())
+        if gray < 10.0:
+            return img
+        gains = (0.40 + 0.60 * np.clip(gray / np.maximum(means, 1.0), 0.80, 1.25)).astype(np.float32)
+        if np.max(np.abs(gains - 1.0)) < 0.005:
+            return img
+        out = arr.copy()
+        out[fg] = np.clip(np.rint(out[fg] * gains[None, :]), 0.0, 255.0)
+        return Image.fromarray(out.astype(np.uint8), mode="RGB")
+
+
+def build_train_transform(
+    image_size: int = 224,
+    bg_aug_prob: float = 0.28,
+    fg_gray_world: bool = False,
+) -> transforms.Compose:
     """Pill-safe augmentations: full 360-deg rotation, lighting, and mask/background robustness.
 
     Intentionally omits horizontal/vertical flips because real cameras rotate pills without
     mirroring debossed imprints (mirroring turns 'b' into 'd' and '500' backwards).
     """
-    return transforms.Compose(
+    ops: list = [
+        transforms.RandomRotation(
+            degrees=180,
+            interpolation=transforms.InterpolationMode.BILINEAR,
+            fill=NEUTRAL_BG_RGB,
+        ),
+        transforms.RandomResizedCrop(
+            size=image_size,
+            scale=(0.74, 1.0),
+            ratio=(0.88, 1.13),
+            interpolation=transforms.InterpolationMode.BILINEAR,
+        ),
+        transforms.RandomApply(
+            [transforms.RandomPerspective(distortion_scale=0.16, p=1.0, fill=NEUTRAL_BG_RGB)],
+            p=0.35,
+        ),
+        PillLightingAugment(wb_prob=0.55, shadow_prob=0.45),
+        PillMaskBackgroundAugment(prob=bg_aug_prob),
+        # Strong brightness/contrast for shadows & harsh room lights; TINY hue jitter so pill colors stay faithful!
+        transforms.ColorJitter(brightness=0.38, contrast=0.38, saturation=0.18, hue=0.015),
+    ]
+    if fg_gray_world:
+        ops.append(ForegroundGrayWorldTransform())
+    ops.extend(
         [
-            transforms.RandomRotation(
-                degrees=180,
-                interpolation=transforms.InterpolationMode.BILINEAR,
-                fill=NEUTRAL_BG_RGB,
-            ),
-            transforms.RandomResizedCrop(
-                size=image_size,
-                scale=(0.74, 1.0),
-                ratio=(0.88, 1.13),
-                interpolation=transforms.InterpolationMode.BILINEAR,
-            ),
-            transforms.RandomApply(
-                [transforms.RandomPerspective(distortion_scale=0.16, p=1.0, fill=NEUTRAL_BG_RGB)],
-                p=0.35,
-            ),
-            PillLightingAugment(wb_prob=0.55, shadow_prob=0.45),
-            PillMaskBackgroundAugment(prob=bg_aug_prob),
-            # Strong brightness/contrast for shadows & harsh room lights; TINY hue jitter so pill colors stay faithful!
-            transforms.ColorJitter(brightness=0.38, contrast=0.38, saturation=0.18, hue=0.015),
             transforms.RandomApply([transforms.GaussianBlur(kernel_size=5, sigma=(0.1, 1.8))], p=0.30),
             transforms.ToTensor(),
             transforms.Normalize(mean=IMAGENET_MEAN, std=IMAGENET_STD),
         ]
     )
+    return transforms.Compose(ops)
 
 
-def build_eval_transform(image_size: int = 224) -> transforms.Compose:
+def build_eval_transform(image_size: int = 224, fg_gray_world: bool = False) -> transforms.Compose:
     resize_to = int(round(image_size * 232.0 / 224.0))
-    return transforms.Compose(
+    ops: list = []
+    if fg_gray_world:
+        ops.append(ForegroundGrayWorldTransform())
+    ops.extend(
         [
             transforms.Resize(resize_to, interpolation=transforms.InterpolationMode.BILINEAR),
             transforms.CenterCrop(image_size),
@@ -687,6 +752,7 @@ def build_eval_transform(image_size: int = 224) -> transforms.Compose:
             transforms.Normalize(mean=IMAGENET_MEAN, std=IMAGENET_STD),
         ]
     )
+    return transforms.Compose(ops)
 
 
 def build_backbone(
@@ -699,6 +765,7 @@ def build_backbone(
     multiscale: bool = False,
     unfreeze_blocks: int = 6,
     image_size: int | None = None,
+    patch_pooling: str = "mean",
 ) -> tuple[nn.Module, int]:
     if init_checkpoint is not None:
         ckpt = torch.load(init_checkpoint, map_location="cpu", weights_only=True)
@@ -707,6 +774,7 @@ def build_backbone(
         ckpt_pooling = ckpt.get("pooling", "avg") if isinstance(ckpt, dict) else "avg"
         ckpt_embed_dim = int(ckpt.get("embed_dim", 960)) if isinstance(ckpt, dict) else 960
         ckpt_multiscale = bool(ckpt.get("multiscale", False)) if isinstance(ckpt, dict) else False
+        ckpt_patch_pooling = str(ckpt.get("patch_pooling", "mean")) if isinstance(ckpt, dict) else "mean"
         if ckpt_backbone == "mobilenet_v3_large":
             model: nn.Module = mobilenet_v3_large(weights=None)
             model.classifier = nn.Identity()
@@ -715,13 +783,15 @@ def build_backbone(
             out_dim = 960
         elif ckpt_backbone.startswith("dinov2_"):
             out_dim = embed_dim or ckpt_embed_dim or 512
+            eff_pp = patch_pooling if patch_pooling != "mean" else ckpt_patch_pooling
             model = DinoV2BNNeckBackbone(
                 ckpt_backbone,
                 pretrained=False,
                 embed_dim=out_dim,
                 unfreeze_blocks=unfreeze_blocks,
+                patch_pooling=eff_pp,
             )
-            strict_load = out_dim == ckpt_embed_dim
+            strict_load = (out_dim == ckpt_embed_dim) and (eff_pp == ckpt_patch_pooling)
             out_dim = model.embedding_dim
         else:
             out_dim = embed_dim or ckpt_embed_dim
@@ -757,6 +827,7 @@ def build_backbone(
             pretrained=pretrained,
             embed_dim=embed_dim or 512,
             unfreeze_blocks=unfreeze_blocks,
+            patch_pooling=patch_pooling,
         )
         return model, model.embedding_dim
 
@@ -901,8 +972,10 @@ def save_checkpoint(
         "embed_dim": embedding_dim,
         "image_size": args.image_size,
         "pooling": args.pooling,
+        "patch_pooling": str(getattr(backbone, "patch_pooling", "mean")),
         "multiscale": bool(getattr(backbone, "multiscale", False)),
         "unfreeze_blocks": int(getattr(backbone, "unfreeze_blocks", 0)),
+        "fg_gray_world": bool(getattr(args, "fg_gray_world", False)),
         "drop_path_rate": args.drop_path_rate,
         "epoch": epoch,
         "metrics": metrics,
@@ -949,6 +1022,8 @@ def main() -> int:
     parser.add_argument("--cure-ratio", type=float, default=0.0, help="Target fraction of cure_* classes per PK batch (e.g. 0.30 for domain balance)")
     parser.add_argument("--xbm-size", type=int, default=0, help="Cross-Batch Memory queue size for hard-negative mining (e.g. 1024)")
     parser.add_argument("--pooling", type=str, default="avg", choices=["avg", "res_gem"], help="Spatial pooling head ('avg' or Hardswish-safe 'res_gem')")
+    parser.add_argument("--patch-pooling", type=str, default="mean", choices=["mean", "res_gem"], help="ViT patch token pooling ('mean' or 'res_gem' for DINOv2)")
+    parser.add_argument("--fg-gray-world", action="store_true", help="Align training & validation with Android foreground-only Gray-World color constancy")
     parser.add_argument("--bg-aug-prob", type=float, default=0.28, help="Probability of mask-edge/background substitution augmentation during training")
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument("--seed", type=int, default=42)
@@ -970,10 +1045,14 @@ def main() -> int:
 
     train_ds = PillFolderDataset(
         args.data_dir / "train",
-        build_train_transform(args.image_size, bg_aug_prob=args.bg_aug_prob),
+        build_train_transform(args.image_size, bg_aug_prob=args.bg_aug_prob, fg_gray_world=args.fg_gray_world),
     )
     val_dir = args.data_dir / "val"
-    val_ds = PillFolderDataset(val_dir, build_eval_transform(args.image_size)) if val_dir.is_dir() and any(val_dir.iterdir()) else None
+    val_ds = (
+        PillFolderDataset(val_dir, build_eval_transform(args.image_size, fg_gray_world=args.fg_gray_world))
+        if val_dir.is_dir() and any(val_dir.iterdir())
+        else None
+    )
 
     eff_p = min(args.p_classes, train_ds.num_classes)
     batch_size = eff_p * args.k_views
@@ -1023,6 +1102,7 @@ def main() -> int:
         multiscale=args.multiscale,
         unfreeze_blocks=args.unfreeze_blocks,
         image_size=args.image_size,
+        patch_pooling=args.patch_pooling,
     )
     backbone = backbone.to(device)
     print(f"Backbone={args.backbone} | embedding_dim={embedding_dim} | multiscale={getattr(backbone, 'multiscale', False)} | params={sum(p.numel() for p in backbone.parameters()) / 1e6:.2f}M")
@@ -1069,6 +1149,8 @@ def main() -> int:
     if isinstance(backbone, DinoV2BNNeckBackbone):
         neck_lr = args.head_lr if init_ckpt is None else args.backbone_lr * 2.5
         neck_params = [p for p in backbone.neck.parameters() if p.requires_grad]
+        if backbone.patch_gem is not None:
+            neck_params += [p for p in backbone.patch_gem.parameters() if p.requires_grad]
         total_blks = len(backbone.encoder.blocks)
         start_blk = max(0, total_blks - backbone.unfreeze_blocks)
         d = args.llrd
