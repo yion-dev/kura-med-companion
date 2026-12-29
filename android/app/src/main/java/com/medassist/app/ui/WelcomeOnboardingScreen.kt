@@ -62,6 +62,9 @@ import com.medassist.app.AppLanguage
 import com.medassist.app.R
 import com.medassist.app.TextSizeScale
 import com.medassist.app.UserProfile
+import androidx.compose.ui.tooling.preview.Devices
+import androidx.compose.ui.tooling.preview.Preview
+import com.medassist.app.ui.theme.MedAssistTheme
 import com.medassist.app.ui.theme.MedAssistThemeTokens
 
 private val ONBOARDING_BLOOD_TYPES = listOf("O+", "O-", "A+", "A-", "B+", "B-", "AB+", "AB-", "Unknown")
@@ -412,8 +415,8 @@ private fun OnboardingVoiceStep(
     val tokens = MedAssistThemeTokens.colors
     val strings = MedAssistStrings.current
     val displayOptions = listOf(
-        AppDisplayMode.OBSIDIAN_DARK to strings.themeObsidianDefault,
         AppDisplayMode.DAYLIGHT_LIGHT to strings.themeDaylightLight,
+        AppDisplayMode.OBSIDIAN_DARK to strings.themeObsidianDefault,
         AppDisplayMode.HIGH_CONTRAST_DARK to strings.themeHighContrastDark,
     )
     val textSizeOptions = listOf(
@@ -483,7 +486,7 @@ private fun OnboardingVoiceStep(
                         selected = displayOptions.first { it.first == selectedDisplayMode }.second,
                         onSelect = { label ->
                             val picked = displayOptions.firstOrNull { it.second == label }?.first
-                                ?: AppDisplayMode.OBSIDIAN_DARK
+                                ?: AppDisplayMode.DAYLIGHT_LIGHT
                             onSelectDisplayMode(picked)
                         },
                     )
@@ -818,5 +821,50 @@ private fun OnboardingStepTopBar(
             color = tokens.textMuted,
         )
         Spacer(Modifier.size(44.dp))
+    }
+}
+
+@Preview(name = "Welcome Hero", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun WelcomeHeroPreview() {
+    MedAssistTheme(displayMode = AppDisplayMode.OBSIDIAN_DARK) {
+        WelcomeHeroScreen(
+            onGetStarted = {},
+            onQuickStart = {},
+        )
+    }
+}
+
+@Preview(name = "Voice & Display — Obsidian Dark", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun OnboardingVoiceDarkPreview() {
+    MedAssistTheme(displayMode = AppDisplayMode.OBSIDIAN_DARK) {
+        OnboardingVoiceStep(
+            selectedLanguage = AppLanguage.ENGLISH,
+            selectedDisplayMode = AppDisplayMode.OBSIDIAN_DARK,
+            selectedTextSize = TextSizeScale.STANDARD,
+            onSelectLanguage = {},
+            onSelectDisplayMode = {},
+            onSelectTextSize = {},
+            onBack = {},
+            onContinue = {},
+        )
+    }
+}
+
+@Preview(name = "Voice & Display — Daylight Light", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun OnboardingVoiceLightPreview() {
+    MedAssistTheme(displayMode = AppDisplayMode.DAYLIGHT_LIGHT) {
+        OnboardingVoiceStep(
+            selectedLanguage = AppLanguage.ENGLISH,
+            selectedDisplayMode = AppDisplayMode.DAYLIGHT_LIGHT,
+            selectedTextSize = TextSizeScale.STANDARD,
+            onSelectLanguage = {},
+            onSelectDisplayMode = {},
+            onSelectTextSize = {},
+            onBack = {},
+            onContinue = {},
+        )
     }
 }

@@ -162,9 +162,15 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         handleReminderIntent(intent)
+        val initialIsLight = AppStore.loadProfile(this).displayMode == AppDisplayMode.DAYLIGHT_LIGHT
+        val initialBarStyle = if (initialIsLight) {
+            SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+        } else {
+            SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+        }
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            statusBarStyle = initialBarStyle,
+            navigationBarStyle = initialBarStyle,
         )
         setContent {
             MedAssistApp(

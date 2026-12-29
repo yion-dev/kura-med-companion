@@ -61,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -85,6 +86,9 @@ import com.medassist.app.ReminderScheduler
 import com.medassist.app.TextSizeScale
 import com.medassist.app.TodayReminderItem
 import com.medassist.app.UserProfile
+import androidx.compose.ui.tooling.preview.Devices
+import androidx.compose.ui.tooling.preview.Preview
+import com.medassist.app.ui.theme.MedAssistTheme
 import com.medassist.app.ui.theme.MedAssistThemeTokens
 import kotlin.math.roundToInt
 
@@ -113,11 +117,13 @@ fun SettingsScreen(
     var subRoute by rememberSaveable { mutableStateOf("menu") }
     var showLogoutConfirm by remember { mutableStateOf(false) }
 
-    BackHandler {
-        when {
-            showLogoutConfirm -> showLogoutConfirm = false
-            subRoute != "menu" -> subRoute = "menu"
-            else -> onBack()
+    if (!LocalInspectionMode.current) {
+        BackHandler {
+            when {
+                showLogoutConfirm -> showLogoutConfirm = false
+                subRoute != "menu" -> subRoute = "menu"
+                else -> onBack()
+            }
         }
     }
 
@@ -284,7 +290,7 @@ private fun SettingsRootMenuScreen(
     }
     val displaySummary = remember(profile.displayMode, profile.textSize, profile.uiLanguage, profile.chineseOcrEnabled) {
         val active = buildList {
-            if (profile.displayMode != AppDisplayMode.OBSIDIAN_DARK) add(profile.displayMode.label)
+            if (profile.displayMode != AppDisplayMode.DAYLIGHT_LIGHT) add(profile.displayMode.label)
             if (profile.textSize != TextSizeScale.STANDARD) add(profile.textSize.label)
             if (profile.uiLanguage != AppLanguage.ENGLISH) add(profile.uiLanguage.nativeLabel)
             if (profile.chineseOcrEnabled) add("中文 OCR")
@@ -1255,12 +1261,12 @@ private fun DisplayAccessibilitySettingsSubScreen(
     val strings = MedAssistStrings.current
 
     val modeLabels = listOf(
+        AppDisplayMode.DAYLIGHT_LIGHT to strings.themeDaylightLight,
         AppDisplayMode.OBSIDIAN_DARK to strings.themeObsidianDefault,
         AppDisplayMode.HIGH_CONTRAST_DARK to strings.themeHighContrastDark,
-        AppDisplayMode.DAYLIGHT_LIGHT to strings.themeDaylightLight,
     )
     val selectedModeLabel = modeLabels.firstOrNull { it.first == profile.displayMode }?.second
-        ?: strings.themeObsidianDefault
+        ?: strings.themeDaylightLight
 
     val sizeLabels = listOf(
         TextSizeScale.STANDARD to strings.textStandardDefault,
@@ -1270,7 +1276,7 @@ private fun DisplayAccessibilitySettingsSubScreen(
     val selectedSizeLabel = sizeLabels.firstOrNull { it.first == profile.textSize }?.second
         ?: strings.textStandardDefault
 
-    val isCustomized = profile.displayMode != AppDisplayMode.OBSIDIAN_DARK ||
+    val isCustomized = profile.displayMode != AppDisplayMode.DAYLIGHT_LIGHT ||
         profile.textSize != TextSizeScale.STANDARD ||
         profile.uiLanguage != AppLanguage.ENGLISH ||
         profile.chineseOcrEnabled
@@ -1314,7 +1320,7 @@ private fun DisplayAccessibilitySettingsSubScreen(
                 }
             }
 
-            // 1. Display & Contrast Mode (Obsidian Dark is default)
+            // 1. Display & Contrast Mode (Warm Light is default)
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(strings.themeAndContrast, style = MaterialTheme.typography.labelSmall, color = tokens.textMuted)
                 SingleSelectChipRow(
@@ -1322,7 +1328,7 @@ private fun DisplayAccessibilitySettingsSubScreen(
                     selected = selectedModeLabel,
                     onSelect = { chosen ->
                         val nextMode = modeLabels.firstOrNull { it.second == chosen }?.first
-                            ?: AppDisplayMode.OBSIDIAN_DARK
+                            ?: AppDisplayMode.DAYLIGHT_LIGHT
                         onUpdateProfile(profile.copy(displayMode = nextMode))
                     },
                 )
@@ -1392,7 +1398,7 @@ private fun DisplayAccessibilitySettingsSubScreen(
                     onClick = {
                         onUpdateProfile(
                             profile.copy(
-                                displayMode = AppDisplayMode.OBSIDIAN_DARK,
+                                displayMode = AppDisplayMode.DAYLIGHT_LIGHT,
                                 textSize = TextSizeScale.STANDARD,
                                 uiLanguage = AppLanguage.ENGLISH,
                                 chineseOcrEnabled = false,
@@ -1419,12 +1425,8 @@ private fun NotificationsSettingsSubScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    fun checkFullScreen(): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.canUseFullScreenIntent()
-    } else {
-        true
-    }
+    fun checkFullScreen(): Boolean =
+        com.medassist.app.ReminderScheduler.canUseFullScreenIntent(context)
     fun checkBattery(): Boolean {
         val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
         return pm?.isIgnoringBatteryOptimizations(context.packageName) ?: true
@@ -1852,5 +1854,63 @@ private fun CenteredDetailHeader(title: String, onBack: () -> Unit) {
             color = tokens.textPrimary,
         )
         Spacer(Modifier.size(44.dp))
+    }
+}
+
+@Preview(name = "Settings — Obsidian Dark", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun SettingsMenuDarkPreview() {
+    MedAssistTheme(displayMode = AppDisplayMode.OBSIDIAN_DARK) {
+        SettingsScreen(
+            profile = PreviewSampleData.profile,
+            remindersEnabled = true,
+            alarmStyleEnabled = true,
+            medicineCount = PreviewSampleData.medicines.size,
+            enrolledPhotoCount = 9,
+            onUpdateProfile = {},
+            onToggleRemindersEnabled = {},
+            onToggleAlarmStyle = {},
+            onTestVoice = {},
+            onTestReminderNow = {},
+            onReplayOnboarding = {},
+            onLogoutReset = {},
+            onBack = {},
+        )
+    }
+}
+
+@Preview(name = "Settings — Daylight Light", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun SettingsMenuLightPreview() {
+    MedAssistTheme(displayMode = AppDisplayMode.DAYLIGHT_LIGHT) {
+        SettingsScreen(
+            profile = PreviewSampleData.profile,
+            remindersEnabled = true,
+            alarmStyleEnabled = true,
+            medicineCount = PreviewSampleData.medicines.size,
+            enrolledPhotoCount = 9,
+            onUpdateProfile = {},
+            onToggleRemindersEnabled = {},
+            onToggleAlarmStyle = {},
+            onTestVoice = {},
+            onTestReminderNow = {},
+            onReplayOnboarding = {},
+            onLogoutReset = {},
+            onBack = {},
+        )
+    }
+}
+
+@Preview(name = "Display & Accessibility — Dark", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun DisplayAccessibilityDarkPreview() {
+    MedAssistTheme(displayMode = AppDisplayMode.OBSIDIAN_DARK) {
+        Box(modifier = Modifier.fillMaxSize().background(MedAssistThemeTokens.colors.canvas)) {
+            DisplayAccessibilitySettingsSubScreen(
+                profile = PreviewSampleData.profile,
+                onUpdateProfile = {},
+                onBack = {},
+            )
+        }
     }
 }

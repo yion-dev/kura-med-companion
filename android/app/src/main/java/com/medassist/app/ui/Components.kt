@@ -79,6 +79,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -93,12 +94,18 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.tooling.preview.Preview
+import com.medassist.app.AppDisplayMode
+import com.medassist.app.ui.theme.MedAssistTheme
 import com.medassist.app.ui.theme.MedAssistThemeTokens
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import java.io.File
 import java.util.Calendar
 
@@ -138,41 +145,41 @@ private data class BlobSpec(
 )
 
 private fun blobSpecFor(mood: AuraMood): BlobSpec = when (mood) {
-    // Warm golden-olive + chestnut aura (like Open morning reference)
+    // Deep botanical sage + warm earth aura
     AuraMood.MORNING -> BlobSpec(
-        color1 = Color(0xFF7A7E29), x1 = 0.24f, y1 = 0.14f, r1 = 1.05f,
-        color2 = Color(0xFF72442D), x2 = 0.72f, y2 = 0.34f, r2 = 0.88f,
-        color3 = Color(0xFF3E5B2A), x3 = 0.16f, y3 = 0.44f, r3 = 0.62f,
+        color1 = Color(0xFF1D5647), x1 = 0.24f, y1 = 0.14f, r1 = 1.05f,
+        color2 = Color(0xFF56432C), x2 = 0.72f, y2 = 0.34f, r2 = 0.88f,
+        color3 = Color(0xFF193E3B), x3 = 0.16f, y3 = 0.44f, r3 = 0.62f,
     )
-    // Cool slate-teal + warm bronze aura (like Open afternoon reference)
+    // Cool eucalyptus-teal + muted bronze aura
     AuraMood.AFTERNOON -> BlobSpec(
-        color1 = Color(0xFF2B5B6E), x1 = 0.36f, y1 = 0.12f, r1 = 1.12f,
-        color2 = Color(0xFF7D4A31), x2 = 0.80f, y2 = 0.36f, r2 = 0.78f,
-        color3 = Color(0xFF1F3D52), x3 = 0.15f, y3 = 0.38f, r3 = 0.68f,
+        color1 = Color(0xFF1C4F56), x1 = 0.36f, y1 = 0.12f, r1 = 1.12f,
+        color2 = Color(0xFF5A432D), x2 = 0.80f, y2 = 0.36f, r2 = 0.78f,
+        color3 = Color(0xFF183A41), x3 = 0.15f, y3 = 0.38f, r3 = 0.68f,
     )
-    // Twilight deep indigo + muted plum-amber aura
+    // Twilight slate-blue + soft plum-amber aura
     AuraMood.EVENING -> BlobSpec(
-        color1 = Color(0xFF2D3C6B), x1 = 0.76f, y1 = 0.14f, r1 = 1.08f,
-        color2 = Color(0xFF63324D), x2 = 0.24f, y2 = 0.34f, r2 = 0.82f,
-        color3 = Color(0xFF4F3E28), x3 = 0.68f, y3 = 0.46f, r3 = 0.56f,
+        color1 = Color(0xFF20394D), x1 = 0.76f, y1 = 0.14f, r1 = 1.08f,
+        color2 = Color(0xFF4F3147), x2 = 0.24f, y2 = 0.34f, r2 = 0.82f,
+        color3 = Color(0xFF3F3826), x3 = 0.68f, y3 = 0.46f, r3 = 0.56f,
     )
-    // Pill cabinet: soft jade-teal upper-right + warm sand-gold lower-left
+    // Pill cabinet: deep jade-teal upper-right + warm sand lower-left
     AuraMood.PILLS -> BlobSpec(
-        color1 = Color(0xFF215D56), x1 = 0.78f, y1 = 0.16f, r1 = 0.96f,
-        color2 = Color(0xFF6B5932), x2 = 0.18f, y2 = 0.30f, r2 = 0.72f,
-        color3 = Color(0xFF183C47), x3 = 0.52f, y3 = 0.44f, r3 = 0.60f,
+        color1 = Color(0xFF1A544C), x1 = 0.78f, y1 = 0.16f, r1 = 0.96f,
+        color2 = Color(0xFF52472C), x2 = 0.18f, y2 = 0.30f, r2 = 0.72f,
+        color3 = Color(0xFF163A3B), x3 = 0.52f, y3 = 0.44f, r3 = 0.60f,
     )
-    // Routine: luminous lime-sage center-top + warm amber offset (like reference screen 3)
+    // Routine: calm forest-sage center-top + warm amber offset
     AuraMood.ROUTINE -> BlobSpec(
-        color1 = Color(0xFF5D8F2A), x1 = 0.50f, y1 = 0.22f, r1 = 0.94f,
-        color2 = Color(0xFF8A542B), x2 = 0.20f, y2 = 0.14f, r2 = 0.64f,
-        color3 = Color(0xFF355E22), x3 = 0.82f, y3 = 0.36f, r3 = 0.58f,
+        color1 = Color(0xFF2B623D), x1 = 0.50f, y1 = 0.22f, r1 = 0.94f,
+        color2 = Color(0xFF644A2B), x2 = 0.20f, y2 = 0.14f, r2 = 0.64f,
+        color3 = Color(0xFF1D4633), x3 = 0.82f, y3 = 0.36f, r3 = 0.58f,
     )
-    // Profile: restrained charcoal-slate + subtle terracotta top-left wash
+    // Profile: restrained forest-slate + warm taupe top-left wash
     AuraMood.PROFILE -> BlobSpec(
-        color1 = Color(0xFF354B5C), x1 = 0.20f, y1 = 0.10f, r1 = 0.85f,
-        color2 = Color(0xFF593B2C), x2 = 0.82f, y2 = 0.20f, r2 = 0.62f,
-        color3 = Color(0xFF1E293B), x3 = 0.50f, y3 = 0.30f, r3 = 0.52f,
+        color1 = Color(0xFF223F3B), x1 = 0.20f, y1 = 0.10f, r1 = 0.85f,
+        color2 = Color(0xFF4E3D31), x2 = 0.82f, y2 = 0.20f, r2 = 0.62f,
+        color3 = Color(0xFF182C2B), x3 = 0.50f, y3 = 0.30f, r3 = 0.52f,
     )
     // Pill Check verdicts: vivid semantic organic blobs
     AuraMood.MATCH -> BlobSpec(
@@ -198,39 +205,39 @@ private fun blobSpecFor(mood: AuraMood): BlobSpec = when (mood) {
 }
 
 /**
- * Sun-washed Warm Paper editorial gradient blobs mirroring dark mode's organic aura
- * placement and animation, tuned for WCAG AAA ink readability on warm alabaster (#F6F3EC).
+ * Soft botanical sage & warm cream washes tuned for high-contrast forest ink readability on
+ * Warm Light porcelain (#F7F5F0).
  */
 private fun lightBlobSpecFor(mood: AuraMood): BlobSpec = when (mood) {
     AuraMood.MORNING -> BlobSpec(
-        color1 = Color(0xFFD9DA84), x1 = 0.24f, y1 = 0.14f, r1 = 1.05f,
-        color2 = Color(0xFFE8B799), x2 = 0.72f, y2 = 0.34f, r2 = 0.88f,
-        color3 = Color(0xFFB9D4A3), x3 = 0.16f, y3 = 0.44f, r3 = 0.62f,
+        color1 = Color(0xFFC6E2D2), x1 = 0.24f, y1 = 0.14f, r1 = 1.05f,
+        color2 = Color(0xFFF2DEC6), x2 = 0.72f, y2 = 0.34f, r2 = 0.88f,
+        color3 = Color(0xFFD2E7DF), x3 = 0.16f, y3 = 0.44f, r3 = 0.62f,
     )
     AuraMood.AFTERNOON -> BlobSpec(
-        color1 = Color(0xFF9AC8D6), x1 = 0.36f, y1 = 0.12f, r1 = 1.12f,
-        color2 = Color(0xFFE8BC9D), x2 = 0.80f, y2 = 0.36f, r2 = 0.78f,
-        color3 = Color(0xFFB3CDE2), x3 = 0.15f, y3 = 0.38f, r3 = 0.68f,
+        color1 = Color(0xFFC0DFDB), x1 = 0.36f, y1 = 0.12f, r1 = 1.12f,
+        color2 = Color(0xFFF0DFC8), x2 = 0.80f, y2 = 0.36f, r2 = 0.78f,
+        color3 = Color(0xFFCFE4DF), x3 = 0.15f, y3 = 0.38f, r3 = 0.68f,
     )
     AuraMood.EVENING -> BlobSpec(
-        color1 = Color(0xFFB5BFE6), x1 = 0.76f, y1 = 0.14f, r1 = 1.08f,
-        color2 = Color(0xFFE0B4CA), x2 = 0.24f, y2 = 0.34f, r2 = 0.82f,
-        color3 = Color(0xFFE7CEAA), x3 = 0.68f, y3 = 0.46f, r3 = 0.56f,
+        color1 = Color(0xFFC4D4E4), x1 = 0.76f, y1 = 0.14f, r1 = 1.08f,
+        color2 = Color(0xFFDFCDE0), x2 = 0.24f, y2 = 0.34f, r2 = 0.82f,
+        color3 = Color(0xFFF0DEC6), x3 = 0.68f, y3 = 0.46f, r3 = 0.56f,
     )
     AuraMood.PILLS -> BlobSpec(
-        color1 = Color(0xFF99D4C8), x1 = 0.78f, y1 = 0.16f, r1 = 0.96f,
-        color2 = Color(0xFFE7D4A6), x2 = 0.18f, y2 = 0.30f, r2 = 0.72f,
-        color3 = Color(0xFFB3D5DF), x3 = 0.52f, y3 = 0.44f, r3 = 0.60f,
+        color1 = Color(0xFFC2E3DC), x1 = 0.78f, y1 = 0.16f, r1 = 0.96f,
+        color2 = Color(0xFFF0DFC2), x2 = 0.18f, y2 = 0.30f, r2 = 0.72f,
+        color3 = Color(0xFFD0E4DE), x3 = 0.52f, y3 = 0.44f, r3 = 0.60f,
     )
     AuraMood.ROUTINE -> BlobSpec(
-        color1 = Color(0xFFB6DE88), x1 = 0.50f, y1 = 0.22f, r1 = 0.94f,
-        color2 = Color(0xFFEAC19A), x2 = 0.20f, y2 = 0.14f, r2 = 0.64f,
-        color3 = Color(0xFFC1E0AA), x3 = 0.82f, y3 = 0.36f, r3 = 0.58f,
+        color1 = Color(0xFFC3E2C5), x1 = 0.50f, y1 = 0.22f, r1 = 0.94f,
+        color2 = Color(0xFFF2DEC6), x2 = 0.20f, y2 = 0.14f, r2 = 0.64f,
+        color3 = Color(0xFFD1E6D6), x3 = 0.82f, y3 = 0.36f, r3 = 0.58f,
     )
     AuraMood.PROFILE -> BlobSpec(
-        color1 = Color(0xFFB7CBD9), x1 = 0.20f, y1 = 0.10f, r1 = 0.85f,
-        color2 = Color(0xFFE1C0B0), x2 = 0.82f, y2 = 0.20f, r2 = 0.62f,
-        color3 = Color(0xFFCAD5E1), x3 = 0.50f, y3 = 0.30f, r3 = 0.52f,
+        color1 = Color(0xFFC8D9D6), x1 = 0.20f, y1 = 0.10f, r1 = 0.85f,
+        color2 = Color(0xFFEBDBD0), x2 = 0.82f, y2 = 0.20f, r2 = 0.62f,
+        color3 = Color(0xFFD6E2E0), x3 = 0.50f, y3 = 0.30f, r3 = 0.52f,
     )
     AuraMood.MATCH -> BlobSpec(
         color1 = Color(0xFF9EDB96), x1 = 0.48f, y1 = 0.26f, r1 = 1.05f,
@@ -308,9 +315,9 @@ fun AmbientAuraBackground(
         // High-contrast dark mode intentionally suppresses decorative ambient gradients for maximum readability.
         if (mood == AuraMood.PURE_BLACK || tokens.isHighContrast) return@Canvas
 
-        val a1 = if (isLight) 0.78f else 0.88f
-        val a2 = if (isLight) 0.66f else 0.74f
-        val a3 = if (isLight) 0.52f else 0.56f
+        val a1 = if (isLight) 0.62f else 0.72f
+        val a2 = if (isLight) 0.50f else 0.56f
+        val a3 = if (isLight) 0.40f else 0.44f
 
         drawRect(
             brush = Brush.radialGradient(
@@ -337,8 +344,8 @@ fun AmbientAuraBackground(
             brush = Brush.verticalGradient(
                 colorStops = arrayOf(
                     0.0f to Color.Transparent,
-                    0.46f to fadeTarget.copy(alpha = if (isLight) 0.24f else 0.30f),
-                    0.74f to fadeTarget.copy(alpha = 0.88f),
+                    0.44f to fadeTarget.copy(alpha = 0.32f),
+                    0.72f to fadeTarget.copy(alpha = 0.90f),
                     1.0f to fadeTarget,
                 ),
             ),
@@ -634,6 +641,7 @@ fun ObsidianCenterCameraDock(
 ) {
     val tokens = MedAssistThemeTokens.colors
     val strings = MedAssistStrings.current
+    val isPreview = LocalInspectionMode.current
     val blurStyle = remember(tokens.dockBg, tokens.dockTint) {
         HazeBlurStyle {
             backgroundColor(tokens.dockBg)
@@ -651,8 +659,11 @@ fun ObsidianCenterCameraDock(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(
-                    if (tokens.isHighContrast) {
-                        Modifier.background(tokens.dockBg, RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
+                    if (tokens.isHighContrast || isPreview) {
+                        Modifier.background(
+                            tokens.dockBg.copy(alpha = if (tokens.isHighContrast) 1f else 0.92f),
+                            RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+                        )
                     } else {
                         Modifier.hazeBlur(input = HazeInput.Sources(hazeState), style = blurStyle)
                     },
@@ -1647,4 +1658,105 @@ fun ObsidianTimePickerDialog(
             }
         }
     }
+}
+
+@Composable
+private fun ComponentsGalleryContent(displayMode: AppDisplayMode) {
+    MedAssistTheme(displayMode = displayMode) {
+        val hazeState = rememberHazeState()
+        val isPreview = LocalInspectionMode.current
+        val tokens = MedAssistThemeTokens.colors
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(tokens.canvas),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (isPreview) Modifier else Modifier.hazeSource(hazeState)),
+            ) {
+                AmbientAuraBackground(mood = AuraMood.MORNING)
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 112.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp),
+                ) {
+                    WeekdayStripBar(
+                        hasPendingReminders = true,
+                        loggedWeekdays = setOf(0, 1, 2),
+                        onNotificationsClick = {},
+                        onSettingsClick = {},
+                    )
+                    SpotlightTabRow(
+                        tabs = listOf("Up Next", "Morning", "Noon", "Evening"),
+                        selectedTab = "Up Next",
+                        onSelectTab = {},
+                        dotTabs = setOf("Morning", "Evening"),
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        PrimaryWhitePillButton(
+                            text = "Confirm and save",
+                            onClick = {},
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        HairlinePillButton(
+                            text = "Scan bottle label",
+                            onClick = {},
+                            icon = AppIcons.Camera,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    SingleSelectChipRow(
+                        options = listOf("White", "Yellow", "Pink", "Blue"),
+                        selected = "White",
+                        onSelect = {},
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "ENROLLMENT PROGRESS",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.textMuted,
+                        )
+                        EnrollmentSegmentBar(count = 3, maxPhotos = 5)
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "MATCH CONFIDENCE",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.textMuted,
+                        )
+                        SlimConfidenceBar(fraction = 0.88f, accentColor = tokens.accentSage)
+                    }
+                    OpenSettingRow(
+                        label = "Caregiver",
+                        value = "Daniel Tan",
+                        onClick = {},
+                    )
+                }
+            }
+            Box(modifier = Modifier.align(Alignment.BottomCenter)) {
+                ObsidianCenterCameraDock(
+                    hazeState = hazeState,
+                    selectedTab = MainTab.TODAY,
+                    onSelectTab = {},
+                    onCheckPillCamera = {},
+                )
+            }
+        }
+    }
+}
+
+@Preview(name = "Components — Obsidian Dark", widthDp = 390, heightDp = 760)
+@Composable
+private fun ComponentsGalleryDarkPreview() {
+    ComponentsGalleryContent(AppDisplayMode.OBSIDIAN_DARK)
+}
+
+@Preview(name = "Components — Daylight Light", widthDp = 390, heightDp = 760)
+@Composable
+private fun ComponentsGalleryLightPreview() {
+    ComponentsGalleryContent(AppDisplayMode.DAYLIGHT_LIGHT)
 }

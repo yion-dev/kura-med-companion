@@ -64,6 +64,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -72,6 +73,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.tooling.preview.Devices
+import androidx.compose.ui.tooling.preview.Preview
+import com.medassist.app.AppDisplayMode
+import com.medassist.app.ui.theme.MedAssistTheme
 import com.medassist.app.ui.theme.MedAssistThemeTokens
 import java.io.File
 import kotlin.math.PI
@@ -679,7 +684,9 @@ fun PillStyleStudioScreen(
         )
     }
 
-    BackHandler(onBack = onBack)
+    if (!LocalInspectionMode.current) {
+        BackHandler(onBack = onBack)
+    }
 
     val isCapsule = draft.pillType.equals("Capsule", ignoreCase = true)
     val isSoftgel = draft.pillType.equals("Softgel", ignoreCase = true)
@@ -1162,5 +1169,46 @@ private fun MiniShapeGlyph(shapeName: String, tint: Color) {
                 style = stroke,
             )
         }
+    }
+}
+
+@Preview(name = "Pill Studio — Capsule (Dark)", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun PillStyleStudioDarkPreview() {
+    MedAssistTheme(displayMode = AppDisplayMode.OBSIDIAN_DARK) {
+        PillStyleStudioScreen(
+            initialAppearance = PillAppearance(
+                pillType = "Capsule",
+                pillShape = "Capsule",
+                pillColor = "Pink",
+                pillSecondaryColor = "White",
+                pillSize = "Medium",
+                pillScored = false,
+            ),
+            referencePillPhotoPath = "",
+            medicineName = "Omeprazole 20 mg",
+            onConfirm = {},
+            onBack = {},
+        )
+    }
+}
+
+@Preview(name = "Pill Studio — Tablet (Light)", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun PillStyleStudioLightPreview() {
+    MedAssistTheme(displayMode = AppDisplayMode.DAYLIGHT_LIGHT) {
+        PillStyleStudioScreen(
+            initialAppearance = PillAppearance(
+                pillType = "Tablet",
+                pillShape = "Oval",
+                pillColor = "White",
+                pillSize = "Large",
+                pillScored = true,
+            ),
+            referencePillPhotoPath = "",
+            medicineName = "Metformin 500 mg",
+            onConfirm = {},
+            onBack = {},
+        )
     }
 }

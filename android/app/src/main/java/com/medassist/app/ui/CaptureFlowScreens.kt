@@ -49,6 +49,10 @@ import com.medassist.app.Medicine
 import com.medassist.app.MedicineReminderTime
 import com.medassist.app.ParsedLabel
 import com.medassist.app.RoutineSlot
+import androidx.compose.ui.tooling.preview.Devices
+import androidx.compose.ui.tooling.preview.Preview
+import com.medassist.app.AppDisplayMode
+import com.medassist.app.ui.theme.MedAssistTheme
 import com.medassist.app.ui.theme.MedAssistThemeTokens
 import java.io.File
 
@@ -800,5 +804,45 @@ fun PrescriptionImportScreen(
                 Text("Retake prescription photo", color = tokens.textSecondary, style = MaterialTheme.typography.bodyMedium)
             }
         }
+    }
+}
+
+@Preview(name = "Photo Guide — Obsidian Dark", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun PhotoGuideDarkPreview() {
+    MedAssistTheme(displayMode = AppDisplayMode.OBSIDIAN_DARK) {
+        PhotoGuideScreen(
+            stepLabel = "Step 1 of 2",
+            title = "Scan the bottle label",
+            subtitle = "Line up the pharmacy sticker so Kura can read the name, dose, and timing.",
+            centerIcon = AppIcons.Scan,
+            tips = listOf(
+                AppIcons.Sun to "Use bright, even light with no glare",
+                AppIcons.Camera to "Hold the camera steady and level",
+                AppIcons.Check to "Processed privately on this phone",
+            ),
+            primaryButtonText = "Take label photo",
+            skipButtonText = "Enter details manually",
+            mood = AuraMood.MORNING,
+            onTakePhoto = {},
+            onSkip = {},
+            onBack = {},
+        )
+    }
+}
+
+@Preview(name = "Bottle Summary — Obsidian Dark", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun BottleExtractedSummaryDarkPreview() {
+    MedAssistTheme(displayMode = AppDisplayMode.OBSIDIAN_DARK) {
+        BottleExtractedSummaryScreen(
+            bottlePhotoPath = "",
+            parsed = PreviewSampleData.parsedLabel,
+            error = null,
+            onRetakeBottle = {},
+            onContinueToPillGuide = {},
+            onSkipPillPhoto = {},
+            onBack = {},
+        )
     }
 }
