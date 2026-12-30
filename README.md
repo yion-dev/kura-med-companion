@@ -6,18 +6,18 @@ Built for the YAI "AI for Good" hackathon (University). Submission deadline: **S
 
 ## Download & Install (Android 8.0+)
 
-Prebuilt installable release packages are published on **[GitHub Releases (`v0.3.0`)](https://github.com/yion-dev/kura-med-companion/releases/latest)** — no build tools required:
+Prebuilt installable release packages are published on **[GitHub Releases (`v0.4.0`)](https://github.com/yion-dev/kura-med-companion/releases/latest)** — no build tools required:
 
 | Package | Best For | Direct Download |
 | :--- | :--- | :--- |
-| **`kura-v0.3.0-arm64-v8a.apk`** *(recommended)* | Most Android phones (64-bit ARM, Android 8.0+) | [Download `arm64-v8a` APK](https://github.com/yion-dev/kura-med-companion/releases/download/v0.3.0/kura-v0.3.0-arm64-v8a.apk) |
-| **`kura-v0.3.0-armeabi-v7a.apk`** | Older 32-bit ARM Android phones | [Download `armeabi-v7a` APK](https://github.com/yion-dev/kura-med-companion/releases/download/v0.3.0/kura-v0.3.0-armeabi-v7a.apk) |
-| **`kura-v0.3.0.aab`** | Android App Bundle (Play Store / `bundletool`) | [Download `.aab` Bundle](https://github.com/yion-dev/kura-med-companion/releases/download/v0.3.0/kura-v0.3.0.aab) |
-| **`kura-v0.3.0-onnx-models.zip`** | All 3 deployed ONNX models (`v6_dinob_kd` CNN + `DINOv2-Small 280px` INT8 ViT + `pill_segmenter_160`) + SEA drug catalog | [Download ONNX Models Zip](https://github.com/yion-dev/kura-med-companion/releases/download/v0.3.0/kura-v0.3.0-onnx-models.zip) |
-| **`kura-v0.3.0-pytorch-checkpoints.zip`** | Best `.pt` training checkpoints + benchmark histories | [Download PyTorch Checkpoints Zip](https://github.com/yion-dev/kura-med-companion/releases/download/v0.3.0/kura-v0.3.0-pytorch-checkpoints.zip) |
+| **`kura-v0.4.0-arm64-v8a.apk`** *(recommended)* | Most Android phones (64-bit ARM, Android 8.0+) | [Download `arm64-v8a` APK](https://github.com/yion-dev/kura-med-companion/releases/download/v0.4.0/kura-v0.4.0-arm64-v8a.apk) |
+| **`kura-v0.4.0-armeabi-v7a.apk`** | Older 32-bit ARM Android phones | [Download `armeabi-v7a` APK](https://github.com/yion-dev/kura-med-companion/releases/download/v0.4.0/kura-v0.4.0-armeabi-v7a.apk) |
+| **`kura-v0.4.0.aab`** | Android App Bundle (Play Store / `bundletool`) | [Download `.aab` Bundle](https://github.com/yion-dev/kura-med-companion/releases/download/v0.4.0/kura-v0.4.0.aab) |
+| **`kura-v0.4.0-onnx-models.zip`** | All 4 deployed ONNX models (`v6_dinob_kd` CNN + `DINOv2-Small 280px v2` INT8 ViT + `pill_segmenter_224` + `pill_imprint_ocr_v4`) + AS-Norm cohort + SEA drug catalog | [Download ONNX Models Zip](https://github.com/yion-dev/kura-med-companion/releases/download/v0.4.0/kura-v0.4.0-onnx-models.zip) |
+| **`kura-v0.4.0-pytorch-checkpoints.zip`** | Best `.pt` training checkpoints + benchmark histories | [Download PyTorch Checkpoints Zip](https://github.com/yion-dev/kura-med-companion/releases/download/v0.4.0/kura-v0.4.0-pytorch-checkpoints.zip) |
 
 **How to install on an Android phone:**
-1. Download **`kura-v0.3.0-arm64-v8a.apk`** from the link above on your Android device (or transfer via USB / `adb install`).
+1. Download **`kura-v0.4.0-arm64-v8a.apk`** from the link above on your Android device (or transfer via USB / `adb install`).
 2. Tap the downloaded `.apk` file. If prompted, allow **Install unknown apps** for your browser or Files app.
 3. Open **Kura**, grant **Camera** and **Notifications / Alarms** permissions, and start scanning — the app works **100% offline** (it declares no `INTERNET` permission).
 

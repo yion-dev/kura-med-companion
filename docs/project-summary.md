@@ -46,7 +46,7 @@ There's no shortage of apps. Seniors just don't use them, and none of them check
 |---|---|---|---|
 | Read labels, blister packs & barcodes | **ML Kit Text Recognition** (Latin + opt-in Chinese) + **ML Kit Barcode Scanning** + `4×4` CLAHE foil enhancer + deterministic `LabelParser.kt` & `7,448`-drug SEA catalog | Bundled · `< 1 ms` parse | On the phone |
 | Segment pill from palm / tabletop | **Neural Pill Segmenter v2** (`pill_segmenter_224.onnx`, MobileNetV3-Large + Lite-ASPP + FPN, `224×224`, FP16-weights) + bilinear soft rim feathering | `1.93 MB` · `5.9 ms` | On the phone |
-| Verify pill identity & calibrate open-set safety | **MobileNetV3-Large (`v6_dinob_kd`, 288px CNN)** (`3.8 ms` live hover, `40%` shutter) + **`DINOv2-Small` (`280px` INT8 ViT)** (`60%` shutter, 4-thread) + FG Gray-World + `4×6×6` Lab color + PCA shape + `75/25` prototype centroid + **AS-Norm 256-pill INT8 cohort (`369 KB`)** | `32.2 MB` · `3.8 ms` hover / `~340 ms` shutter | On the phone |
+| Verify pill identity & calibrate open-set safety | **MobileNetV3-Large (`v6_dinob_kd`, 288px CNN)** (`3.8 ms` live hover, `40%` shutter) + **Dual-Teacher `DINOv2-Small v2` (`280px` INT8 ViT)** (`60%` shutter, 4-thread) + FG Gray-World + `4×6×6` Lab color + PCA shape + `75/25` prototype centroid + **AS-Norm 256-pill INT8 cohort (`369 KB`)** + multi-pill spotlight | `32.2 MB` · `3.8 ms` hover / `~340 ms` shutter | On the phone |
 | Read debossed / printed pill imprints | **Dedicated `PP-OCRv4` Mobile CTC ONNX** (`pill_imprint_ocr_v4.onnx`, FP16-weights, PCA-aligned `5×5` relief + 1-line/2-line strips) + ML Kit fallback | `3.89 MB` · `28 ms` bs4 | On the phone |
 | Speak results & alarms | **Android On-Device Text-to-Speech** (`EN / 中文 / BM / தமிழ்`) | System | On the phone |
 
@@ -57,9 +57,9 @@ There's no shortage of apps. Seniors just don't use them, and none of them check
 ## Verified Benchmark Results (Unseen Pill Classes)
 
 - **Neural Pill Segmenter v2 (`224px` Lite-ASPP, `1.93 MB` FP16w):** **`0.9768` Mean IoU**, **`0.9704` small-pill IoU**, **`0.9703` occluded/translucent IoU** (`+16.37%` worst-10% over v1), **`0.0%` empty-frame FP** (down from `28.3%`), and **`0/232` real CURE border leaks** (43% smaller than v1).
-- **Flagship CNN + DINOv2-Small Shutter Ensemble (`40% v6_dinob_kd + 60% DINOv2-Small 280px INT8`):** **`87.36%` R@1 / `0.9822` AUC / `+0.0511` zero-overlap gap** on 165 strictly unseen pill classes (**`89.22%` / `0.9510` wild CURE**, **`89.22%` / `0.9512` messy palm/table CURE**, beating our `87.4M` teacher on overall, ePillID, and CURE AUC).
-- **AS-Norm Cohort Calibration (`369 KB` INT8, 256 train-only pills, 4-thread shutter `-31%` latency):** Cuts unknown-impostor false accepts **>2×** (`5.00% → 2.33%` 4-enroll, `7.33% → 3.00%` 5-enroll) while boosting 1-pill Auto-Match **`+5.8%` to `+9.2%`** (`64.37%` / `70.11%` at `0.34–0.69%` FA).
-- **Automated Tests:** `21/21` Python ML unit tests + `66/66` Android JVM unit tests passing.
+- **Dual-Teacher Flagship CNN + DINOv2-Small v2 Shutter Ensemble (`40% v6_dinob_kd + 60% DINOv2-Small v2 280px INT8`, `v0.4.0`):** Distilled from a `391M` Dual-Teacher (`0.6×DINOv2-Base + 0.4×DINOv2-Large-Reg`, `91.04%` R@1 / `0.9558` CURE AUC) on `2.24×` Segmenter-v2 CURE data — achieving **`88.02%` unseen R@1**, **`88.65%` / `0.9927` studio ePillID**, and **`98.28%` real Segmenter-v2 wild CURE R@1**.
+- **End-to-End Real Uncropped Smartphone 10-Pill Cabinet + AS-Norm Calibration (`369 KB` INT8, 256 train-only pills, `z ≥ 4.6 / 5.0`):** **`98.67%` Top-1**, **`85.50%` Auto-Match**, **`0.00%` (0/600) wrong-pill rate**, **`3.00%` unknown-impostor FA**, and **`0.34%` 1-pill FA** — with 4-thread shutter (`-31%` latency) and hybrid multi-pill (`2–5` pills) full-photo spotlight verification.
+- **Automated Tests:** `21/21` Python ML unit tests + `71/71` Android JVM unit tests passing.
 - **Next Validation:** Manual 20+ real local Singapore/SEA labels & pills and 8+ human usability sessions logged in [`docs/test-results.md`](test-results.md).
 
 ---

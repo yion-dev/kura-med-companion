@@ -1,9 +1,10 @@
 # Training Kura's On-Device Pill Vision Models
 
-This pipeline trains Kura's 3-model on-device CNN + DINOv2-Small ViT vision stack (`35.19 MB` ONNX total):
-1. **Tiny Neural Pill Segmenter (`train_pill_segmenter.py` → `pill_segmenter_160.onnx`, `3.36 MB`, `2.3 ms`):** Truncated MobileNetV3-Large FPN (`160×160`).
+This pipeline trains Kura's 4-model on-device CNN + DINOv2-Small ViT + PP-OCRv4 vision stack (`37.66 MB` ONNX + `369 KB` AS-Norm cohort):
+1. **Tiny Neural Pill Segmenter v2 (`train_pill_segmenter.py` → `pill_segmenter_224.onnx`, `1.93 MB` FP16-wt, `5.9 ms`):** Truncated MobileNetV3-Large + Lite-ASPP + FPN (`224×224`).
 2. **Primary Pill Embedder (`train_pill_embedder.py` → `mobilenet_v3_large_embedder.onnx`, `6.06 MB` FP16-wt, `3.8 ms` hover):** `288×288` MobileNetV3-Large (`960-d`, `ResidualGeM2d`) distilled from an `87.4M` `DINOv2-Base 308px` teacher (`pill_288_v6_dinob_kd`).
-3. **Secondary Shutter Embedder (`dinov2_vits14_280_embedder.onnx`, `25.77 MB` INT8):** `280×280` `DINOv2-Small` Vision Transformer (`512-d`, top 10/12 blocks LLRD, Direct Feature Alignment + Relational KD, EMA, `XBM=4096`) fused `40% / 60%` on shutter into a `1,472-d` L2-normalized vector.
+3. **Secondary Shutter Embedder (`dinov2_vits14_280_embedder.onnx`, `25.78 MB` INT8):** `280×280` Dual-Teacher (`0.6×DINOv2-Base + 0.4×DINOv2-Large-Reg`) `DINOv2-Small v2` Vision Transformer (`512-d`, `ResidualGeM1d`, top 10/12 blocks LLRD, Direct Feature Alignment + Relational KD, EMA, `XBM=4096`) fused `40% / 60%` on shutter into a `1,472-d` L2-normalized vector calibrated with `asnorm_cohort_256.bin` (`build_asnorm_cohort.py`).
+4. **Dedicated Debossed Imprint Recognizer (`pill_imprint_ocr_v4.onnx`, `3.89 MB` FP16-wt, `28 ms` bs4):** Mobile `PP-OCRv4` CTC recognizer for PCA-aligned 1-line and 2-line pill imprints.
 
 ---
 
@@ -102,4 +103,4 @@ When your fine-tuned checkpoint beats the baseline on real phone photos, export 
   --output ../android/app/src/main/assets/mobilenet_v3_large_embedder.onnx
 ```
 
-Then bump `CURRENT_FEATURE_VERSION` in `android/app/src/main/java/com/medassist/app/PillMatcher.kt` (currently `13`) and rebuild the APK — Kura will automatically re-embed any already-saved pills on next launch!
+Then bump `CURRENT_FEATURE_VERSION` in `android/app/src/main/java/com/medassist/app/PillMatcher.kt` (currently `14`) and rebuild the APK — Kura will automatically re-embed any already-saved pills on next launch!
