@@ -219,9 +219,11 @@ private fun WelcomeHeroScreen(
     onGetStarted: () -> Unit,
     onQuickStart: () -> Unit,
 ) {
+    val tokens = MedAssistThemeTokens.colors
     val strings = MedAssistStrings.current
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-        // Full-bleed moody botanical macro backdrop
+    val isLight = tokens.isLight
+    Box(modifier = Modifier.fillMaxSize().background(if (isLight) tokens.canvas else Color.Black)) {
+        // Full-bleed botanical macro backdrop
         Image(
             painter = painterResource(R.drawable.welcome_hero),
             contentDescription = null,
@@ -229,18 +231,27 @@ private fun WelcomeHeroScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Subtle atmospheric obsidian vignette for crisp text & button contrast
+        // Atmospheric veil tuned for crisp text & button contrast in both Obsidian Dark and Sage Botanical Light
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.0f to Color.Black.copy(alpha = 0.28f),
-                            0.42f to Color.Black.copy(alpha = 0.14f),
-                            0.74f to Color.Black.copy(alpha = 0.72f),
-                            1.0f to Color.Black.copy(alpha = 0.96f),
-                        ),
+                        colorStops = if (isLight) {
+                            arrayOf(
+                                0.0f to tokens.canvas.copy(alpha = 0.62f),
+                                0.42f to tokens.canvas.copy(alpha = 0.46f),
+                                0.74f to tokens.canvas.copy(alpha = 0.86f),
+                                1.0f to tokens.canvas.copy(alpha = 0.98f),
+                            )
+                        } else {
+                            arrayOf(
+                                0.0f to Color.Black.copy(alpha = 0.28f),
+                                0.42f to Color.Black.copy(alpha = 0.14f),
+                                0.74f to Color.Black.copy(alpha = 0.72f),
+                                1.0f to Color.Black.copy(alpha = 0.96f),
+                            )
+                        },
                     ),
                 ),
         )
@@ -260,12 +271,12 @@ private fun WelcomeHeroScreen(
                     fontWeight = FontWeight.Light,
                     letterSpacing = 4.sp,
                     shadow = Shadow(
-                        color = Color.Black.copy(alpha = 0.55f),
+                        color = if (isLight) tokens.canvas.copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.55f),
                         offset = Offset(0f, 2f),
                         blurRadius = 20f,
                     ),
                 ),
-                color = Color(0xFFF7F6F2),
+                color = if (isLight) tokens.textPrimary else Color(0xFFF7F6F2),
                 textAlign = TextAlign.Center,
                 modifier = Modifier.semantics { contentDescription = "Kura" },
             )
@@ -273,20 +284,20 @@ private fun WelcomeHeroScreen(
                 text = "Voice-first pill care, privately on your phone",
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontSize = 14.sp,
-                    fontWeight = FontWeight.Light,
+                    fontWeight = if (isLight) FontWeight.Normal else FontWeight.Light,
                     letterSpacing = 0.4.sp,
                     shadow = Shadow(
-                        color = Color.Black.copy(alpha = 0.65f),
+                        color = if (isLight) tokens.canvas.copy(alpha = 0.90f) else Color.Black.copy(alpha = 0.65f),
                         offset = Offset(0f, 1f),
                         blurRadius = 12f,
                     ),
                 ),
-                color = Color.White.copy(alpha = 0.78f),
+                color = if (isLight) tokens.textSecondary else Color.White.copy(alpha = 0.78f),
                 textAlign = TextAlign.Center,
             )
         }
 
-        // Bottom-docked minimal hairline pill CTA + quiet secondary action
+        // Bottom-docked minimal pill CTA + quiet secondary action
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -300,8 +311,8 @@ private fun WelcomeHeroScreen(
             Surface(
                 onClick = onGetStarted,
                 shape = RoundedCornerShape(50),
-                color = Color.Black.copy(alpha = 0.44f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.76f)),
+                color = if (isLight) tokens.pillWhiteBg else Color.Black.copy(alpha = 0.44f),
+                border = if (isLight) null else BorderStroke(1.dp, Color.White.copy(alpha = 0.76f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 56.dp),
@@ -311,10 +322,10 @@ private fun WelcomeHeroScreen(
                         text = strings.getStarted,
                         style = MaterialTheme.typography.bodyLarge.copy(
                             fontSize = 16.sp,
-                            fontWeight = FontWeight.Normal,
+                            fontWeight = if (isLight) FontWeight.Medium else FontWeight.Normal,
                             letterSpacing = 0.3.sp,
                         ),
-                        color = Color.White,
+                        color = if (isLight) tokens.pillWhiteFg else Color.White,
                     )
                 }
             }
@@ -327,9 +338,9 @@ private fun WelcomeHeroScreen(
                     text = strings.continueWithoutSetup,
                     style = MaterialTheme.typography.bodyMedium.copy(
                         fontSize = 14.sp,
-                        fontWeight = FontWeight.Light,
+                        fontWeight = if (isLight) FontWeight.Normal else FontWeight.Light,
                     ),
-                    color = Color.White.copy(alpha = 0.78f),
+                    color = if (isLight) tokens.textSecondary else Color.White.copy(alpha = 0.78f),
                 )
             }
         }
@@ -415,8 +426,8 @@ private fun OnboardingVoiceStep(
     val tokens = MedAssistThemeTokens.colors
     val strings = MedAssistStrings.current
     val displayOptions = listOf(
-        AppDisplayMode.DAYLIGHT_LIGHT to strings.themeDaylightLight,
         AppDisplayMode.OBSIDIAN_DARK to strings.themeObsidianDefault,
+        AppDisplayMode.DAYLIGHT_LIGHT to strings.themeDaylightLight,
         AppDisplayMode.HIGH_CONTRAST_DARK to strings.themeHighContrastDark,
     )
     val textSizeOptions = listOf(
@@ -486,7 +497,7 @@ private fun OnboardingVoiceStep(
                         selected = displayOptions.first { it.first == selectedDisplayMode }.second,
                         onSelect = { label ->
                             val picked = displayOptions.firstOrNull { it.second == label }?.first
-                                ?: AppDisplayMode.DAYLIGHT_LIGHT
+                                ?: AppDisplayMode.OBSIDIAN_DARK
                             onSelectDisplayMode(picked)
                         },
                     )
@@ -824,10 +835,21 @@ private fun OnboardingStepTopBar(
     }
 }
 
-@Preview(name = "Welcome Hero", device = Devices.PHONE, showSystemUi = true)
+@Preview(name = "Welcome Hero — Obsidian Dark", device = Devices.PHONE, showSystemUi = true)
 @Composable
 private fun WelcomeHeroPreview() {
     MedAssistTheme(displayMode = AppDisplayMode.OBSIDIAN_DARK) {
+        WelcomeHeroScreen(
+            onGetStarted = {},
+            onQuickStart = {},
+        )
+    }
+}
+
+@Preview(name = "Welcome Hero — Sage Botanical Light", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun WelcomeHeroLightPreview() {
+    MedAssistTheme(displayMode = AppDisplayMode.DAYLIGHT_LIGHT) {
         WelcomeHeroScreen(
             onGetStarted = {},
             onQuickStart = {},
@@ -852,7 +874,7 @@ private fun OnboardingVoiceDarkPreview() {
     }
 }
 
-@Preview(name = "Voice & Display — Daylight Light", device = Devices.PHONE, showSystemUi = true)
+@Preview(name = "Voice & Display — Sage Botanical Light", device = Devices.PHONE, showSystemUi = true)
 @Composable
 private fun OnboardingVoiceLightPreview() {
     MedAssistTheme(displayMode = AppDisplayMode.DAYLIGHT_LIGHT) {

@@ -10,9 +10,9 @@ import org.junit.Test
 class AccessibilityAndLocalizationTest {
 
     @Test
-    fun defaultUserProfilePreservesWarmLightStandardEnglishLatinDefaults() {
+    fun defaultUserProfilePreservesObsidianStandardEnglishLatinDefaults() {
         val profile = UserProfile()
-        assertEquals(AppDisplayMode.DAYLIGHT_LIGHT, profile.displayMode)
+        assertEquals(AppDisplayMode.OBSIDIAN_DARK, profile.displayMode)
         assertEquals(TextSizeScale.STANDARD, profile.textSize)
         assertEquals(1.0f, profile.textSize.scale, 1e-4f)
         assertEquals(AppLanguage.ENGLISH, profile.uiLanguage)
@@ -25,8 +25,8 @@ class AccessibilityAndLocalizationTest {
         for (mode in AppDisplayMode.entries) {
             assertEquals(mode, AppDisplayMode.fromCode(mode.code))
         }
-        assertEquals(AppDisplayMode.DAYLIGHT_LIGHT, AppDisplayMode.fromCode("unknown"))
-        assertEquals(AppDisplayMode.DAYLIGHT_LIGHT, AppDisplayMode.fromCode(null))
+        assertEquals(AppDisplayMode.OBSIDIAN_DARK, AppDisplayMode.fromCode("unknown"))
+        assertEquals(AppDisplayMode.OBSIDIAN_DARK, AppDisplayMode.fromCode(null))
 
         for (size in TextSizeScale.entries) {
             assertEquals(size, TextSizeScale.fromCode(size.code))

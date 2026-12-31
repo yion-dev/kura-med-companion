@@ -5,11 +5,13 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -58,6 +60,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.tooling.preview.Devices
+import androidx.compose.ui.tooling.preview.Preview
+import com.medassist.app.ui.PreviewSampleData
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -133,7 +138,14 @@ class AlarmRingingActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        val userProfile = AppStore.loadProfile(this)
+        val isLight = userProfile.displayMode == AppDisplayMode.DAYLIGHT_LIGHT
+        val barStyle = if (isLight) {
+            SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+        } else {
+            SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+        }
+        enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
         super.onCreate(savedInstanceState)
         enableLockScreenWake()
         applyAlarmIntent(intent)
@@ -145,7 +157,6 @@ class AlarmRingingActivity : ComponentActivity() {
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
 
-        val userProfile = AppStore.loadProfile(this)
         setContent {
             val title by alarmTitleState
             val body by alarmBodyState
@@ -334,7 +345,7 @@ private fun AlarmRingingScreen(
                     modifier = Modifier
                         .size(62.dp)
                         .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.65f))
+                        .background(if (tokens.isLight) tokens.surfaceCard else Color.Black.copy(alpha = 0.65f))
                         .border(1.5.dp, tokens.accentAmber, CircleShape),
                 ) {
                     AppIcon(AppIcons.Bell, null, size = 28.dp, tint = tokens.accentAmber)
@@ -516,5 +527,37 @@ private fun AlarmRingingScreen(
                 )
             }
         }
+    }
+}
+
+@Preview(name = "Alarm Ringing — Obsidian Dark", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun AlarmRingingDarkPreview() {
+    MedAssistTheme(displayMode = AppDisplayMode.OBSIDIAN_DARK) {
+        AlarmRingingScreen(
+            title = "Morning medicines",
+            body = "Time to take Amlodipine 5 mg and Metformin 500 mg.",
+            dueMedicines = PreviewSampleData.medicines.take(2),
+            onScanAndVerify = {},
+            onAlreadyTook = {},
+            onSnooze = {},
+            onDismiss = {},
+        )
+    }
+}
+
+@Preview(name = "Alarm Ringing — Sage Botanical Light", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun AlarmRingingLightPreview() {
+    MedAssistTheme(displayMode = AppDisplayMode.DAYLIGHT_LIGHT) {
+        AlarmRingingScreen(
+            title = "Morning medicines",
+            body = "Time to take Amlodipine 5 mg and Metformin 500 mg.",
+            dueMedicines = PreviewSampleData.medicines.take(2),
+            onScanAndVerify = {},
+            onAlreadyTook = {},
+            onSnooze = {},
+            onDismiss = {},
+        )
     }
 }

@@ -173,6 +173,8 @@ fun InteractivePillModel3D(
     interactive: Boolean = true,
     showScaleRing: Boolean = true,
 ) {
+    val tokens = MedAssistThemeTokens.colors
+    val scaleRingColor = if (tokens.isLight) tokens.hairlineStrong.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.09f)
     val density = LocalDensity.current.density
     var dragYaw by remember { mutableFloatStateOf(10f) }
     var dragPitch by remember { mutableFloatStateOf(-8f) }
@@ -268,7 +270,7 @@ fun InteractivePillModel3D(
             // Subtle reference ring so Small / Medium / Large size changes are instantly readable
             if (showScaleRing) {
                 drawCircle(
-                    color = Color.White.copy(alpha = 0.09f),
+                    color = scaleRingColor,
                     radius = size.minDimension * 0.42f,
                     center = Offset(cx, cy),
                     style = Stroke(width = 1.dp.toPx()),
@@ -644,7 +646,7 @@ fun MiniPillModelBadge(
         modifier = modifier
             .size(size)
             .clip(RoundedCornerShape(14.dp))
-            .background(Color.Black.copy(alpha = 0.55f))
+            .background(if (tokens.isLight) Color(0xFFE3E7E1) else Color.Black.copy(alpha = 0.55f))
             .border(1.dp, tokens.hairline, RoundedCornerShape(14.dp)),
     ) {
         InteractivePillModel3D(
@@ -735,7 +737,7 @@ fun PillStyleStudioScreen(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(CircleShape)
-                            .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape),
+                            .border(1.dp, tokens.hairlineStrong, CircleShape),
                     )
                 } else {
                     Spacer(Modifier.size(44.dp))
@@ -1073,6 +1075,7 @@ private fun ColorSwatchCircle(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    val tokens = MedAssistThemeTokens.colors
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
@@ -1080,7 +1083,7 @@ private fun ColorSwatchCircle(
             .clip(CircleShape)
             .border(
                 width = if (selected) 2.dp else 1.dp,
-                color = if (selected) Color.White else Color.White.copy(alpha = 0.22f),
+                color = if (selected) tokens.pillWhiteBg else tokens.hairlineStrong,
                 shape = CircleShape,
             )
             .padding(4.dp)
@@ -1193,7 +1196,7 @@ private fun PillStyleStudioDarkPreview() {
     }
 }
 
-@Preview(name = "Pill Studio — Tablet (Light)", device = Devices.PHONE, showSystemUi = true)
+@Preview(name = "Pill Studio — Tablet (Sage Botanical Light)", device = Devices.PHONE, showSystemUi = true)
 @Composable
 private fun PillStyleStudioLightPreview() {
     MedAssistTheme(displayMode = AppDisplayMode.DAYLIGHT_LIGHT) {

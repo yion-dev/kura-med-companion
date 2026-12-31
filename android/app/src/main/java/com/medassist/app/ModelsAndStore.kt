@@ -106,13 +106,13 @@ enum class AppLanguage(val code: String, val label: String, val nativeLabel: Str
 }
 
 enum class AppDisplayMode(val code: String, val label: String) {
-    OBSIDIAN_DARK("obsidian", "Botanical Dark"),
+    OBSIDIAN_DARK("obsidian", "Obsidian Dark"),
     HIGH_CONTRAST_DARK("hc_dark", "High-Contrast Dark"),
-    DAYLIGHT_LIGHT("daylight", "Warm Light");
+    DAYLIGHT_LIGHT("daylight", "Sage Botanical Light");
 
     companion object {
         fun fromCode(code: String?): AppDisplayMode =
-            entries.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: DAYLIGHT_LIGHT
+            entries.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: OBSIDIAN_DARK
     }
 }
 
@@ -140,7 +140,7 @@ data class UserProfile(
     val voiceVolume: Float = 1.0f,
     val caregiverName: String = "",
     val caregiverPhone: String = "",
-    val displayMode: AppDisplayMode = AppDisplayMode.DAYLIGHT_LIGHT,
+    val displayMode: AppDisplayMode = AppDisplayMode.OBSIDIAN_DARK,
     val textSize: TextSizeScale = TextSizeScale.STANDARD,
     val uiLanguage: AppLanguage = AppLanguage.ENGLISH,
     val chineseOcrEnabled: Boolean = false,
@@ -772,7 +772,7 @@ object AppStore {
             voiceVolume = obj.optDouble("voiceVolume", 1.0).toFloat().coerceIn(0.2f, 1.0f),
             caregiverName = obj.optString("caregiverName", ""),
             caregiverPhone = obj.optString("caregiverPhone", ""),
-            displayMode = AppDisplayMode.fromCode(obj.optString("displayMode", "daylight")),
+            displayMode = AppDisplayMode.fromCode(obj.optString("displayMode", "obsidian")),
             textSize = TextSizeScale.fromCode(obj.optString("textSize", "standard")),
             uiLanguage = AppLanguage.fromCode(obj.optString("uiLanguage", "en")),
             chineseOcrEnabled = obj.optBoolean("chineseOcrEnabled", false),

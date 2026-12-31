@@ -145,41 +145,41 @@ private data class BlobSpec(
 )
 
 private fun blobSpecFor(mood: AuraMood): BlobSpec = when (mood) {
-    // Deep botanical sage + warm earth aura
+    // Warm golden-olive + chestnut aura (like Open morning reference)
     AuraMood.MORNING -> BlobSpec(
-        color1 = Color(0xFF1D5647), x1 = 0.24f, y1 = 0.14f, r1 = 1.05f,
-        color2 = Color(0xFF56432C), x2 = 0.72f, y2 = 0.34f, r2 = 0.88f,
-        color3 = Color(0xFF193E3B), x3 = 0.16f, y3 = 0.44f, r3 = 0.62f,
+        color1 = Color(0xFF7A7E29), x1 = 0.24f, y1 = 0.14f, r1 = 1.05f,
+        color2 = Color(0xFF72442D), x2 = 0.72f, y2 = 0.34f, r2 = 0.88f,
+        color3 = Color(0xFF3E5B2A), x3 = 0.16f, y3 = 0.44f, r3 = 0.62f,
     )
-    // Cool eucalyptus-teal + muted bronze aura
+    // Cool slate-teal + warm bronze aura (like Open afternoon reference)
     AuraMood.AFTERNOON -> BlobSpec(
-        color1 = Color(0xFF1C4F56), x1 = 0.36f, y1 = 0.12f, r1 = 1.12f,
-        color2 = Color(0xFF5A432D), x2 = 0.80f, y2 = 0.36f, r2 = 0.78f,
-        color3 = Color(0xFF183A41), x3 = 0.15f, y3 = 0.38f, r3 = 0.68f,
+        color1 = Color(0xFF2B5B6E), x1 = 0.36f, y1 = 0.12f, r1 = 1.12f,
+        color2 = Color(0xFF7D4A31), x2 = 0.80f, y2 = 0.36f, r2 = 0.78f,
+        color3 = Color(0xFF1F3D52), x3 = 0.15f, y3 = 0.38f, r3 = 0.68f,
     )
-    // Twilight slate-blue + soft plum-amber aura
+    // Twilight deep indigo + muted plum-amber aura
     AuraMood.EVENING -> BlobSpec(
-        color1 = Color(0xFF20394D), x1 = 0.76f, y1 = 0.14f, r1 = 1.08f,
-        color2 = Color(0xFF4F3147), x2 = 0.24f, y2 = 0.34f, r2 = 0.82f,
-        color3 = Color(0xFF3F3826), x3 = 0.68f, y3 = 0.46f, r3 = 0.56f,
+        color1 = Color(0xFF2D3C6B), x1 = 0.76f, y1 = 0.14f, r1 = 1.08f,
+        color2 = Color(0xFF63324D), x2 = 0.24f, y2 = 0.34f, r2 = 0.82f,
+        color3 = Color(0xFF4F3E28), x3 = 0.68f, y3 = 0.46f, r3 = 0.56f,
     )
-    // Pill cabinet: deep jade-teal upper-right + warm sand lower-left
+    // Pill cabinet: soft jade-teal upper-right + warm sand-gold lower-left
     AuraMood.PILLS -> BlobSpec(
-        color1 = Color(0xFF1A544C), x1 = 0.78f, y1 = 0.16f, r1 = 0.96f,
-        color2 = Color(0xFF52472C), x2 = 0.18f, y2 = 0.30f, r2 = 0.72f,
-        color3 = Color(0xFF163A3B), x3 = 0.52f, y3 = 0.44f, r3 = 0.60f,
+        color1 = Color(0xFF215D56), x1 = 0.78f, y1 = 0.16f, r1 = 0.96f,
+        color2 = Color(0xFF6B5932), x2 = 0.18f, y2 = 0.30f, r2 = 0.72f,
+        color3 = Color(0xFF183C47), x3 = 0.52f, y3 = 0.44f, r3 = 0.60f,
     )
-    // Routine: calm forest-sage center-top + warm amber offset
+    // Routine: luminous lime-sage center-top + warm amber offset (like reference screen 3)
     AuraMood.ROUTINE -> BlobSpec(
-        color1 = Color(0xFF2B623D), x1 = 0.50f, y1 = 0.22f, r1 = 0.94f,
-        color2 = Color(0xFF644A2B), x2 = 0.20f, y2 = 0.14f, r2 = 0.64f,
-        color3 = Color(0xFF1D4633), x3 = 0.82f, y3 = 0.36f, r3 = 0.58f,
+        color1 = Color(0xFF5D8F2A), x1 = 0.50f, y1 = 0.22f, r1 = 0.94f,
+        color2 = Color(0xFF8A542B), x2 = 0.20f, y2 = 0.14f, r2 = 0.64f,
+        color3 = Color(0xFF355E22), x3 = 0.82f, y3 = 0.36f, r3 = 0.58f,
     )
-    // Profile: restrained forest-slate + warm taupe top-left wash
+    // Profile: restrained charcoal-slate + subtle terracotta top-left wash
     AuraMood.PROFILE -> BlobSpec(
-        color1 = Color(0xFF223F3B), x1 = 0.20f, y1 = 0.10f, r1 = 0.85f,
-        color2 = Color(0xFF4E3D31), x2 = 0.82f, y2 = 0.20f, r2 = 0.62f,
-        color3 = Color(0xFF182C2B), x3 = 0.50f, y3 = 0.30f, r3 = 0.52f,
+        color1 = Color(0xFF354B5C), x1 = 0.20f, y1 = 0.10f, r1 = 0.85f,
+        color2 = Color(0xFF593B2C), x2 = 0.82f, y2 = 0.20f, r2 = 0.62f,
+        color3 = Color(0xFF1E293B), x3 = 0.50f, y3 = 0.30f, r3 = 0.52f,
     )
     // Pill Check verdicts: vivid semantic organic blobs
     AuraMood.MATCH -> BlobSpec(
@@ -315,9 +315,9 @@ fun AmbientAuraBackground(
         // High-contrast dark mode intentionally suppresses decorative ambient gradients for maximum readability.
         if (mood == AuraMood.PURE_BLACK || tokens.isHighContrast) return@Canvas
 
-        val a1 = if (isLight) 0.62f else 0.72f
-        val a2 = if (isLight) 0.50f else 0.56f
-        val a3 = if (isLight) 0.40f else 0.44f
+        val a1 = if (isLight) 0.62f else 0.88f
+        val a2 = if (isLight) 0.50f else 0.74f
+        val a3 = if (isLight) 0.40f else 0.56f
 
         drawRect(
             brush = Brush.radialGradient(
@@ -344,8 +344,8 @@ fun AmbientAuraBackground(
             brush = Brush.verticalGradient(
                 colorStops = arrayOf(
                     0.0f to Color.Transparent,
-                    0.44f to fadeTarget.copy(alpha = 0.32f),
-                    0.72f to fadeTarget.copy(alpha = 0.90f),
+                    (if (isLight) 0.44f else 0.46f) to fadeTarget.copy(alpha = if (isLight) 0.32f else 0.30f),
+                    (if (isLight) 0.72f else 0.74f) to fadeTarget.copy(alpha = if (isLight) 0.90f else 0.88f),
                     1.0f to fadeTarget,
                 ),
             ),
@@ -1575,7 +1575,7 @@ fun PillPhotoImage(
             .build(),
         contentDescription = contentDescription,
         contentScale = ContentScale.Crop,
-        modifier = modifier.background(Color(0xFF14161A)),
+        modifier = modifier.background(MedAssistThemeTokens.colors.subtleFill),
     )
 }
 
@@ -1755,7 +1755,7 @@ private fun ComponentsGalleryDarkPreview() {
     ComponentsGalleryContent(AppDisplayMode.OBSIDIAN_DARK)
 }
 
-@Preview(name = "Components — Daylight Light", widthDp = 390, heightDp = 760)
+@Preview(name = "Components — Sage Botanical Light", widthDp = 390, heightDp = 760)
 @Composable
 private fun ComponentsGalleryLightPreview() {
     ComponentsGalleryContent(AppDisplayMode.DAYLIGHT_LIGHT)

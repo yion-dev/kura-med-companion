@@ -145,7 +145,7 @@ internal object PreviewSampleData {
 
 @Composable
 internal fun PreviewMainTabShell(
-    displayMode: AppDisplayMode = AppDisplayMode.DAYLIGHT_LIGHT,
+    displayMode: AppDisplayMode = AppDisplayMode.OBSIDIAN_DARK,
     mood: AuraMood = AuraMood.MORNING,
     selectedTab: MainTab = MainTab.TODAY,
     content: @Composable () -> Unit,

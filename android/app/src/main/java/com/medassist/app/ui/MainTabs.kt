@@ -1847,7 +1847,7 @@ fun RoutineTabScreen(
                                                     modifier = Modifier
                                                         .size(40.dp)
                                                         .clip(RoundedCornerShape(10.dp))
-                                                        .background(Color.White.copy(alpha = 0.06f)),
+                                                        .background(tokens.subtleFill),
                                                 ) {
                                                     AppIcon(AppIcons.Pill, null, size = 18.dp, tint = tokens.textSecondary)
                                                 }
@@ -1879,8 +1879,8 @@ fun RoutineTabScreen(
                                             }
                                             Surface(
                                                 shape = CircleShape,
-                                                color = Color.White.copy(alpha = 0.07f),
-                                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f)),
+                                                color = tokens.subtleFill,
+                                                border = BorderStroke(1.dp, tokens.hairlineStrong),
                                             ) {
                                                 Row(
                                                     verticalAlignment = Alignment.CenterVertically,
@@ -1990,8 +1990,8 @@ fun RoutineTabScreen(
                                     }
                                 },
                                 shape = CircleShape,
-                                color = Color.Black.copy(alpha = 0.42f),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                                color = tokens.chipBg,
+                                border = BorderStroke(1.dp, tokens.hairlineStrong),
                                 modifier = Modifier.heightIn(min = 44.dp),
                             ) {
                                 Row(
@@ -2940,7 +2940,7 @@ private fun TodayTabDarkPreview() {
     }
 }
 
-@Preview(name = "Today — Daylight Light", device = Devices.PHONE, showSystemUi = true)
+@Preview(name = "Today — Sage Botanical Light", device = Devices.PHONE, showSystemUi = true)
 @Composable
 private fun TodayTabLightPreview() {
     val history = remember { PreviewSampleData.doseHistory() }
@@ -3000,7 +3000,7 @@ private fun PillsTabDarkPreview() {
     }
 }
 
-@Preview(name = "Pills — Daylight Light", device = Devices.PHONE, showSystemUi = true)
+@Preview(name = "Pills — Sage Botanical Light", device = Devices.PHONE, showSystemUi = true)
 @Composable
 private fun PillsTabLightPreview() {
     PreviewMainTabShell(
@@ -3041,11 +3041,49 @@ private fun RoutineTabDarkPreview() {
     }
 }
 
+@Preview(name = "Routine — Sage Botanical Light", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun RoutineTabLightPreview() {
+    PreviewMainTabShell(
+        displayMode = AppDisplayMode.DAYLIGHT_LIGHT,
+        mood = AuraMood.ROUTINE,
+        selectedTab = MainTab.ROUTINE,
+    ) {
+        RoutineTabScreen(
+            medicines = PreviewSampleData.medicines,
+            routineSlots = PreviewSampleData.routineSlots,
+            remindersEnabled = true,
+            onUpdateSlot = {},
+            onToggleMedicineSlot = { _, _ -> },
+            onUpdateMedicineTime = { _, _, _, _ -> },
+            onOpenSettings = {},
+        )
+    }
+}
+
 @Preview(name = "Profile — Obsidian Dark", device = Devices.PHONE, showSystemUi = true)
 @Composable
 private fun ProfileTabDarkPreview() {
     PreviewMainTabShell(
         displayMode = AppDisplayMode.OBSIDIAN_DARK,
+        mood = AuraMood.PROFILE,
+        selectedTab = MainTab.PROFILE,
+    ) {
+        ProfileTabScreen(
+            profile = PreviewSampleData.profile,
+            medicines = PreviewSampleData.medicines,
+            onEditProfileClick = {},
+            onOpenSettings = {},
+            onReadMedicalId = {},
+        )
+    }
+}
+
+@Preview(name = "Profile — Sage Botanical Light", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun ProfileTabLightPreview() {
+    PreviewMainTabShell(
+        displayMode = AppDisplayMode.DAYLIGHT_LIGHT,
         mood = AuraMood.PROFILE,
         selectedTab = MainTab.PROFILE,
     ) {
