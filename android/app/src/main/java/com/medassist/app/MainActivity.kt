@@ -91,6 +91,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Devices
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -125,6 +127,7 @@ import com.medassist.app.ui.PillPhotoImage
 import com.medassist.app.ui.PillStyleStudioScreen
 import com.medassist.app.ui.PillsTabScreen
 import com.medassist.app.ui.PrescriptionImportScreen
+import com.medassist.app.ui.PreviewSampleData
 import com.medassist.app.ui.PrimaryWhitePillButton
 import com.medassist.app.ui.ProfileTabScreen
 import com.medassist.app.ui.RoutineTabScreen
@@ -162,9 +165,15 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         handleReminderIntent(intent)
+        val initialIsLight = AppStore.loadProfile(this).displayMode == AppDisplayMode.DAYLIGHT_LIGHT
+        val initialBarStyle = if (initialIsLight) {
+            SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+        } else {
+            SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+        }
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            statusBarStyle = initialBarStyle,
+            navigationBarStyle = initialBarStyle,
         )
         setContent {
             MedAssistApp(
@@ -2180,11 +2189,12 @@ private fun MedAssistAppContent(
                                     .padding(horizontal = 20.dp)
                                     .padding(bottom = 110.dp),
                             ) {
+                                val errTokens = MedAssistThemeTokens.colors
                                 Surface(
                                     onClick = { error = null },
                                     shape = RoundedCornerShape(14.dp),
-                                    color = Color(0xFF2B1316).copy(alpha = 0.94f),
-                                    border = BorderStroke(1.dp, MedAssistThemeTokens.colors.accentCrimson.copy(alpha = 0.6f)),
+                                    color = errTokens.overdueBg.copy(alpha = 0.96f),
+                                    border = BorderStroke(1.dp, errTokens.accentCrimson.copy(alpha = 0.6f)),
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Row(
@@ -2195,10 +2205,10 @@ private fun MedAssistAppContent(
                                         Text(
                                             text = errMsg,
                                             style = MaterialTheme.typography.bodyMedium,
-                                            color = Color.White,
+                                            color = errTokens.textPrimary,
                                             modifier = Modifier.weight(1f),
                                         )
-                                        AppIcon(AppIcons.Close, "Dismiss error", size = 16.dp, tint = Color.White)
+                                        AppIcon(AppIcons.Close, "Dismiss error", size = 16.dp, tint = errTokens.textPrimary)
                                     }
                                 }
                             }
@@ -3012,7 +3022,7 @@ private fun ReviewPhotoPromptRow(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
-        color = Color.White.copy(alpha = 0.04f),
+        color = tokens.surfaceCard,
         border = BorderStroke(1.dp, tokens.hairline),
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -4136,4 +4146,97 @@ private fun createPhotoFile(
     val root = if (persistent) context.filesDir else context.cacheDir
     val directory = File(root, dirName).apply { mkdirs() }
     return File.createTempFile(prefix, ".jpg", directory)
+}
+
+@Preview(name = "Enroll Pill — Obsidian Dark", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun EnrollPillDarkPreview() {
+    MedAssistTheme(displayMode = AppDisplayMode.OBSIDIAN_DARK) {
+        EnrollPillScreen(
+            medicine = PreviewSampleData.medicines.first(),
+            busyMessage = null,
+            infoBanner = null,
+            error = null,
+            onEditMedicine = {},
+            onTakePillPhoto = {},
+            onRemovePhoto = {},
+            onSpeakDetails = {},
+            onDeleteMedicine = {},
+            onBack = {},
+        )
+    }
+}
+
+@Preview(name = "Enroll Pill — Sage Botanical Light", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun EnrollPillLightPreview() {
+    MedAssistTheme(displayMode = AppDisplayMode.DAYLIGHT_LIGHT) {
+        EnrollPillScreen(
+            medicine = PreviewSampleData.medicines.first(),
+            busyMessage = null,
+            infoBanner = null,
+            error = null,
+            onEditMedicine = {},
+            onTakePillPhoto = {},
+            onRemovePhoto = {},
+            onSpeakDetails = {},
+            onDeleteMedicine = {},
+            onBack = {},
+        )
+    }
+}
+
+private fun previewMatchResult(): PillCheckResult {
+    val med = PreviewSampleData.medicines.first()
+    return PillCheckResult(
+        queryPhotoPath = "",
+        status = MatchStatus.MATCH,
+        matchedMedicine = med,
+        margin = 0.24f,
+        candidates = listOf(
+            PillCandidate(
+                medicine = med,
+                similarity = 0.91f,
+                neuralSimilarity = 0.92f,
+                colorSimilarity = 0.94f,
+                profileSimilarity = 0.88f,
+                shapeSimilarity = 0.90f,
+                asNormZScore = 6.2f,
+            ),
+        ),
+        quality = ImageQuality(sharpness = 140f, brightness = 155f, glareRatio = 0.02f, warnings = emptyList()),
+        cropped = true,
+        usedNeuralModel = true,
+        spokenSummary = "Confirmed. Metformin 500 mg, take 1 tablet twice daily after meals.",
+    )
+}
+
+@Preview(name = "Pill Check Result — Obsidian Dark", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun PillCheckResultDarkPreview() {
+    MedAssistTheme(displayMode = AppDisplayMode.OBSIDIAN_DARK) {
+        PillCheckResultScreen(
+            result = previewMatchResult(),
+            onMarkAsTaken = {},
+            onSpeakAgain = {},
+            onCheckAnother = {},
+            onScanBottleInstead = {},
+            onBackHome = {},
+        )
+    }
+}
+
+@Preview(name = "Pill Check Result — Sage Botanical Light", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun PillCheckResultLightPreview() {
+    MedAssistTheme(displayMode = AppDisplayMode.DAYLIGHT_LIGHT) {
+        PillCheckResultScreen(
+            result = previewMatchResult(),
+            onMarkAsTaken = {},
+            onSpeakAgain = {},
+            onCheckAnother = {},
+            onScanBottleInstead = {},
+            onBackHome = {},
+        )
+    }
 }

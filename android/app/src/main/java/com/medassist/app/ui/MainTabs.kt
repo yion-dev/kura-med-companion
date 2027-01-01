@@ -56,6 +56,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.tooling.preview.Devices
+import androidx.compose.ui.tooling.preview.Preview
+import com.medassist.app.AppDisplayMode
+import com.medassist.app.ui.theme.MedAssistTheme
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -1511,12 +1516,22 @@ fun RoutineTabScreen(
     var editingSlotTime by remember { mutableStateOf<RoutineSlot?>(null) }
     var editingMedTime by remember { mutableStateOf<TodayReminderItem?>(null) }
 
-    var hasNotifPerm by remember { mutableStateOf(ReminderScheduler.hasNotificationPermission(context)) }
-    var exactAllowed by remember { mutableStateOf(ReminderScheduler.canUseExactAlarms(context)) }
-    var fullScreenAllowed by remember { mutableStateOf(ReminderScheduler.canUseFullScreenIntent(context)) }
-    var batteryUnrestricted by remember { mutableStateOf(ReminderScheduler.isBatteryUnrestricted(context)) }
+    val isPreview = LocalInspectionMode.current
+    var hasNotifPerm by remember {
+        mutableStateOf(isPreview || ReminderScheduler.hasNotificationPermission(context))
+    }
+    var exactAllowed by remember {
+        mutableStateOf(isPreview || ReminderScheduler.canUseExactAlarms(context))
+    }
+    var fullScreenAllowed by remember {
+        mutableStateOf(isPreview || ReminderScheduler.canUseFullScreenIntent(context))
+    }
+    var batteryUnrestricted by remember {
+        mutableStateOf(isPreview || ReminderScheduler.isBatteryUnrestricted(context))
+    }
 
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, isPreview) {
+        if (isPreview) return@DisposableEffect onDispose {}
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasNotifPerm = ReminderScheduler.hasNotificationPermission(context)
@@ -1832,7 +1847,7 @@ fun RoutineTabScreen(
                                                     modifier = Modifier
                                                         .size(40.dp)
                                                         .clip(RoundedCornerShape(10.dp))
-                                                        .background(Color.White.copy(alpha = 0.06f)),
+                                                        .background(tokens.subtleFill),
                                                 ) {
                                                     AppIcon(AppIcons.Pill, null, size = 18.dp, tint = tokens.textSecondary)
                                                 }
@@ -1864,8 +1879,8 @@ fun RoutineTabScreen(
                                             }
                                             Surface(
                                                 shape = CircleShape,
-                                                color = Color.White.copy(alpha = 0.07f),
-                                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f)),
+                                                color = tokens.subtleFill,
+                                                border = BorderStroke(1.dp, tokens.hairlineStrong),
                                             ) {
                                                 Row(
                                                     verticalAlignment = Alignment.CenterVertically,
@@ -1975,8 +1990,8 @@ fun RoutineTabScreen(
                                     }
                                 },
                                 shape = CircleShape,
-                                color = Color.Black.copy(alpha = 0.42f),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                                color = tokens.chipBg,
+                                border = BorderStroke(1.dp, tokens.hairlineStrong),
                                 modifier = Modifier.heightIn(min = 44.dp),
                             ) {
                                 Row(
@@ -2882,6 +2897,202 @@ private fun HealthInfoRow(
                 fontWeight = FontWeight.Normal,
             ),
             color = if (highlight) tokens.accentAmber else tokens.textPrimary.copy(alpha = 0.90f),
+        )
+    }
+}
+
+@Preview(name = "Today — Obsidian Dark", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun TodayTabDarkPreview() {
+    val history = remember { PreviewSampleData.doseHistory() }
+    val stats = remember(history) {
+        DoseHistoryHelper.buildStats(
+            medicines = PreviewSampleData.medicines,
+            routineSlots = PreviewSampleData.routineSlots,
+            takenToday = PreviewSampleData.takenToday,
+            doseHistory = history,
+        )
+    }
+    PreviewMainTabShell(
+        displayMode = AppDisplayMode.OBSIDIAN_DARK,
+        mood = AuraMood.MORNING,
+        selectedTab = MainTab.TODAY,
+    ) {
+        TodayTabScreen(
+            profile = PreviewSampleData.profile,
+            medicines = PreviewSampleData.medicines,
+            routineSlots = PreviewSampleData.routineSlots,
+            takenToday = PreviewSampleData.takenToday,
+            doseHistory = history,
+            stats = stats,
+            selectedSlotFilter = "Up Next",
+            busyMessage = null,
+            error = null,
+            onSelectSlotFilter = {},
+            onToggleTaken = {},
+            onVerifySlot = {},
+            onSelectMedicine = {},
+            onScanLabel = {},
+            onOpenAddMenu = {},
+            onOpenNotifications = {},
+            onOpenSettings = {},
+        )
+    }
+}
+
+@Preview(name = "Today — Sage Botanical Light", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun TodayTabLightPreview() {
+    val history = remember { PreviewSampleData.doseHistory() }
+    val stats = remember(history) {
+        DoseHistoryHelper.buildStats(
+            medicines = PreviewSampleData.medicines,
+            routineSlots = PreviewSampleData.routineSlots,
+            takenToday = PreviewSampleData.takenToday,
+            doseHistory = history,
+        )
+    }
+    PreviewMainTabShell(
+        displayMode = AppDisplayMode.DAYLIGHT_LIGHT,
+        mood = AuraMood.MORNING,
+        selectedTab = MainTab.TODAY,
+    ) {
+        TodayTabScreen(
+            profile = PreviewSampleData.profile,
+            medicines = PreviewSampleData.medicines,
+            routineSlots = PreviewSampleData.routineSlots,
+            takenToday = PreviewSampleData.takenToday,
+            doseHistory = history,
+            stats = stats,
+            selectedSlotFilter = "Up Next",
+            busyMessage = null,
+            error = null,
+            onSelectSlotFilter = {},
+            onToggleTaken = {},
+            onVerifySlot = {},
+            onSelectMedicine = {},
+            onScanLabel = {},
+            onOpenAddMenu = {},
+            onOpenNotifications = {},
+            onOpenSettings = {},
+        )
+    }
+}
+
+@Preview(name = "Pills — Obsidian Dark", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun PillsTabDarkPreview() {
+    PreviewMainTabShell(
+        displayMode = AppDisplayMode.OBSIDIAN_DARK,
+        mood = AuraMood.PILLS,
+        selectedTab = MainTab.PILLS,
+    ) {
+        PillsTabScreen(
+            medicines = PreviewSampleData.medicines,
+            busyMessage = null,
+            infoBanner = null,
+            error = null,
+            onSelectMedicine = {},
+            onSpeakMedicine = {},
+            onDeleteMedicine = {},
+            onOpenAddMenu = {},
+        )
+    }
+}
+
+@Preview(name = "Pills — Sage Botanical Light", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun PillsTabLightPreview() {
+    PreviewMainTabShell(
+        displayMode = AppDisplayMode.DAYLIGHT_LIGHT,
+        mood = AuraMood.PILLS,
+        selectedTab = MainTab.PILLS,
+    ) {
+        PillsTabScreen(
+            medicines = PreviewSampleData.medicines,
+            busyMessage = null,
+            infoBanner = null,
+            error = null,
+            onSelectMedicine = {},
+            onSpeakMedicine = {},
+            onDeleteMedicine = {},
+            onOpenAddMenu = {},
+        )
+    }
+}
+
+@Preview(name = "Routine — Obsidian Dark", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun RoutineTabDarkPreview() {
+    PreviewMainTabShell(
+        displayMode = AppDisplayMode.OBSIDIAN_DARK,
+        mood = AuraMood.ROUTINE,
+        selectedTab = MainTab.ROUTINE,
+    ) {
+        RoutineTabScreen(
+            medicines = PreviewSampleData.medicines,
+            routineSlots = PreviewSampleData.routineSlots,
+            remindersEnabled = true,
+            onUpdateSlot = {},
+            onToggleMedicineSlot = { _, _ -> },
+            onUpdateMedicineTime = { _, _, _, _ -> },
+            onOpenSettings = {},
+        )
+    }
+}
+
+@Preview(name = "Routine — Sage Botanical Light", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun RoutineTabLightPreview() {
+    PreviewMainTabShell(
+        displayMode = AppDisplayMode.DAYLIGHT_LIGHT,
+        mood = AuraMood.ROUTINE,
+        selectedTab = MainTab.ROUTINE,
+    ) {
+        RoutineTabScreen(
+            medicines = PreviewSampleData.medicines,
+            routineSlots = PreviewSampleData.routineSlots,
+            remindersEnabled = true,
+            onUpdateSlot = {},
+            onToggleMedicineSlot = { _, _ -> },
+            onUpdateMedicineTime = { _, _, _, _ -> },
+            onOpenSettings = {},
+        )
+    }
+}
+
+@Preview(name = "Profile — Obsidian Dark", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun ProfileTabDarkPreview() {
+    PreviewMainTabShell(
+        displayMode = AppDisplayMode.OBSIDIAN_DARK,
+        mood = AuraMood.PROFILE,
+        selectedTab = MainTab.PROFILE,
+    ) {
+        ProfileTabScreen(
+            profile = PreviewSampleData.profile,
+            medicines = PreviewSampleData.medicines,
+            onEditProfileClick = {},
+            onOpenSettings = {},
+            onReadMedicalId = {},
+        )
+    }
+}
+
+@Preview(name = "Profile — Sage Botanical Light", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun ProfileTabLightPreview() {
+    PreviewMainTabShell(
+        displayMode = AppDisplayMode.DAYLIGHT_LIGHT,
+        mood = AuraMood.PROFILE,
+        selectedTab = MainTab.PROFILE,
+    ) {
+        ProfileTabScreen(
+            profile = PreviewSampleData.profile,
+            medicines = PreviewSampleData.medicines,
+            onEditProfileClick = {},
+            onOpenSettings = {},
+            onReadMedicalId = {},
         )
     }
 }

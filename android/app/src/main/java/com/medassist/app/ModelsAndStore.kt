@@ -108,7 +108,7 @@ enum class AppLanguage(val code: String, val label: String, val nativeLabel: Str
 enum class AppDisplayMode(val code: String, val label: String) {
     OBSIDIAN_DARK("obsidian", "Obsidian Dark"),
     HIGH_CONTRAST_DARK("hc_dark", "High-Contrast Dark"),
-    DAYLIGHT_LIGHT("daylight", "Daylight Light");
+    DAYLIGHT_LIGHT("daylight", "Sage Botanical Light");
 
     companion object {
         fun fromCode(code: String?): AppDisplayMode =

@@ -61,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -75,6 +76,7 @@ import androidx.compose.ui.unit.sp
 import com.medassist.app.AppDisplayMode
 import com.medassist.app.AppLanguage
 import com.medassist.app.AppStore
+import com.medassist.app.DefaultRoutines
 import com.medassist.app.MedicalCatalog
 import com.medassist.app.MedicalIdFormatter
 import com.medassist.app.OnnxImprintRecognizer
@@ -85,6 +87,9 @@ import com.medassist.app.ReminderScheduler
 import com.medassist.app.TextSizeScale
 import com.medassist.app.TodayReminderItem
 import com.medassist.app.UserProfile
+import androidx.compose.ui.tooling.preview.Devices
+import androidx.compose.ui.tooling.preview.Preview
+import com.medassist.app.ui.theme.MedAssistTheme
 import com.medassist.app.ui.theme.MedAssistThemeTokens
 import kotlin.math.roundToInt
 
@@ -113,11 +118,13 @@ fun SettingsScreen(
     var subRoute by rememberSaveable { mutableStateOf("menu") }
     var showLogoutConfirm by remember { mutableStateOf(false) }
 
-    BackHandler {
-        when {
-            showLogoutConfirm -> showLogoutConfirm = false
-            subRoute != "menu" -> subRoute = "menu"
-            else -> onBack()
+    if (!LocalInspectionMode.current) {
+        BackHandler {
+            when {
+                showLogoutConfirm -> showLogoutConfirm = false
+                subRoute != "menu" -> subRoute = "menu"
+                else -> onBack()
+            }
         }
     }
 
@@ -1092,7 +1099,7 @@ private fun NotificationReminderCard(
                     modifier = Modifier
                         .size(44.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(Color.White.copy(alpha = 0.06f)),
+                        .background(tokens.subtleFill),
                 ) {
                     AppIcon(AppIcons.Pill, null, size = 19.dp, tint = tokens.textSecondary)
                 }
@@ -1419,12 +1426,8 @@ private fun NotificationsSettingsSubScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    fun checkFullScreen(): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.canUseFullScreenIntent()
-    } else {
-        true
-    }
+    fun checkFullScreen(): Boolean =
+        com.medassist.app.ReminderScheduler.canUseFullScreenIntent(context)
     fun checkBattery(): Boolean {
         val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
         return pm?.isIgnoringBatteryOptimizations(context.packageName) ?: true
@@ -1852,5 +1855,137 @@ private fun CenteredDetailHeader(title: String, onBack: () -> Unit) {
             color = tokens.textPrimary,
         )
         Spacer(Modifier.size(44.dp))
+    }
+}
+
+@Preview(name = "Settings — Obsidian Dark", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun SettingsMenuDarkPreview() {
+    MedAssistTheme(displayMode = AppDisplayMode.OBSIDIAN_DARK) {
+        SettingsScreen(
+            profile = PreviewSampleData.profile,
+            remindersEnabled = true,
+            alarmStyleEnabled = true,
+            medicineCount = PreviewSampleData.medicines.size,
+            enrolledPhotoCount = 9,
+            onUpdateProfile = {},
+            onToggleRemindersEnabled = {},
+            onToggleAlarmStyle = {},
+            onTestVoice = {},
+            onTestReminderNow = {},
+            onReplayOnboarding = {},
+            onLogoutReset = {},
+            onBack = {},
+        )
+    }
+}
+
+@Preview(name = "Settings — Sage Botanical Light", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun SettingsMenuLightPreview() {
+    MedAssistTheme(displayMode = AppDisplayMode.DAYLIGHT_LIGHT) {
+        SettingsScreen(
+            profile = PreviewSampleData.profile,
+            remindersEnabled = true,
+            alarmStyleEnabled = true,
+            medicineCount = PreviewSampleData.medicines.size,
+            enrolledPhotoCount = 9,
+            onUpdateProfile = {},
+            onToggleRemindersEnabled = {},
+            onToggleAlarmStyle = {},
+            onTestVoice = {},
+            onTestReminderNow = {},
+            onReplayOnboarding = {},
+            onLogoutReset = {},
+            onBack = {},
+        )
+    }
+}
+
+@Preview(name = "Display & Accessibility — Obsidian Dark", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun DisplayAccessibilityDarkPreview() {
+    MedAssistTheme(displayMode = AppDisplayMode.OBSIDIAN_DARK) {
+        Box(modifier = Modifier.fillMaxSize().background(MedAssistThemeTokens.colors.canvas)) {
+            DisplayAccessibilitySettingsSubScreen(
+                profile = PreviewSampleData.profile,
+                onUpdateProfile = {},
+                onBack = {},
+            )
+        }
+    }
+}
+
+@Preview(name = "Display & Accessibility — Sage Botanical Light", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun DisplayAccessibilityLightPreview() {
+    MedAssistTheme(displayMode = AppDisplayMode.DAYLIGHT_LIGHT) {
+        Box(modifier = Modifier.fillMaxSize().background(MedAssistThemeTokens.colors.canvas)) {
+            DisplayAccessibilitySettingsSubScreen(
+                profile = PreviewSampleData.profile.copy(displayMode = AppDisplayMode.DAYLIGHT_LIGHT),
+                onUpdateProfile = {},
+                onBack = {},
+            )
+        }
+    }
+}
+
+@Preview(name = "Health Profile — Obsidian Dark", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun HealthProfileEditorDarkPreview() {
+    MedAssistTheme(displayMode = AppDisplayMode.OBSIDIAN_DARK) {
+        HealthProfileEditorScreen(
+            profile = PreviewSampleData.profile,
+            onUpdateProfile = {},
+            onBack = {},
+        )
+    }
+}
+
+@Preview(name = "Health Profile — Sage Botanical Light", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun HealthProfileEditorLightPreview() {
+    MedAssistTheme(displayMode = AppDisplayMode.DAYLIGHT_LIGHT) {
+        HealthProfileEditorScreen(
+            profile = PreviewSampleData.profile,
+            onUpdateProfile = {},
+            onBack = {},
+        )
+    }
+}
+
+@Preview(name = "Notifications — Obsidian Dark", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun NotificationsFeedDarkPreview() {
+    MedAssistTheme(displayMode = AppDisplayMode.OBSIDIAN_DARK) {
+        NotificationsFeedScreen(
+            pendingReminders = DefaultRoutines.buildTodayReminders(
+                PreviewSampleData.medicines,
+                PreviewSampleData.routineSlots,
+                PreviewSampleData.takenToday,
+            ),
+            totalMedicineCount = PreviewSampleData.medicines.size,
+            onSelectReminder = {},
+            onSpeakAnnouncement = {},
+            onBack = {},
+        )
+    }
+}
+
+@Preview(name = "Notifications — Sage Botanical Light", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun NotificationsFeedLightPreview() {
+    MedAssistTheme(displayMode = AppDisplayMode.DAYLIGHT_LIGHT) {
+        NotificationsFeedScreen(
+            pendingReminders = DefaultRoutines.buildTodayReminders(
+                PreviewSampleData.medicines,
+                PreviewSampleData.routineSlots,
+                PreviewSampleData.takenToday,
+            ),
+            totalMedicineCount = PreviewSampleData.medicines.size,
+            onSelectReminder = {},
+            onSpeakAnnouncement = {},
+            onBack = {},
+        )
     }
 }

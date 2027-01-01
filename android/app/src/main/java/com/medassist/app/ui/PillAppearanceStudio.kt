@@ -64,6 +64,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -72,6 +73,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.tooling.preview.Devices
+import androidx.compose.ui.tooling.preview.Preview
+import com.medassist.app.AppDisplayMode
+import com.medassist.app.ui.theme.MedAssistTheme
 import com.medassist.app.ui.theme.MedAssistThemeTokens
 import java.io.File
 import kotlin.math.PI
@@ -168,6 +173,8 @@ fun InteractivePillModel3D(
     interactive: Boolean = true,
     showScaleRing: Boolean = true,
 ) {
+    val tokens = MedAssistThemeTokens.colors
+    val scaleRingColor = if (tokens.isLight) tokens.hairlineStrong.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.09f)
     val density = LocalDensity.current.density
     var dragYaw by remember { mutableFloatStateOf(10f) }
     var dragPitch by remember { mutableFloatStateOf(-8f) }
@@ -263,7 +270,7 @@ fun InteractivePillModel3D(
             // Subtle reference ring so Small / Medium / Large size changes are instantly readable
             if (showScaleRing) {
                 drawCircle(
-                    color = Color.White.copy(alpha = 0.09f),
+                    color = scaleRingColor,
                     radius = size.minDimension * 0.42f,
                     center = Offset(cx, cy),
                     style = Stroke(width = 1.dp.toPx()),
@@ -639,7 +646,7 @@ fun MiniPillModelBadge(
         modifier = modifier
             .size(size)
             .clip(RoundedCornerShape(14.dp))
-            .background(Color.Black.copy(alpha = 0.55f))
+            .background(if (tokens.isLight) Color(0xFFE3E7E1) else Color.Black.copy(alpha = 0.55f))
             .border(1.dp, tokens.hairline, RoundedCornerShape(14.dp)),
     ) {
         InteractivePillModel3D(
@@ -679,7 +686,9 @@ fun PillStyleStudioScreen(
         )
     }
 
-    BackHandler(onBack = onBack)
+    if (!LocalInspectionMode.current) {
+        BackHandler(onBack = onBack)
+    }
 
     val isCapsule = draft.pillType.equals("Capsule", ignoreCase = true)
     val isSoftgel = draft.pillType.equals("Softgel", ignoreCase = true)
@@ -728,7 +737,7 @@ fun PillStyleStudioScreen(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(CircleShape)
-                            .border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape),
+                            .border(1.dp, tokens.hairlineStrong, CircleShape),
                     )
                 } else {
                     Spacer(Modifier.size(44.dp))
@@ -1066,6 +1075,7 @@ private fun ColorSwatchCircle(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    val tokens = MedAssistThemeTokens.colors
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
@@ -1073,7 +1083,7 @@ private fun ColorSwatchCircle(
             .clip(CircleShape)
             .border(
                 width = if (selected) 2.dp else 1.dp,
-                color = if (selected) Color.White else Color.White.copy(alpha = 0.22f),
+                color = if (selected) tokens.pillWhiteBg else tokens.hairlineStrong,
                 shape = CircleShape,
             )
             .padding(4.dp)
@@ -1162,5 +1172,46 @@ private fun MiniShapeGlyph(shapeName: String, tint: Color) {
                 style = stroke,
             )
         }
+    }
+}
+
+@Preview(name = "Pill Studio — Capsule (Dark)", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun PillStyleStudioDarkPreview() {
+    MedAssistTheme(displayMode = AppDisplayMode.OBSIDIAN_DARK) {
+        PillStyleStudioScreen(
+            initialAppearance = PillAppearance(
+                pillType = "Capsule",
+                pillShape = "Capsule",
+                pillColor = "Pink",
+                pillSecondaryColor = "White",
+                pillSize = "Medium",
+                pillScored = false,
+            ),
+            referencePillPhotoPath = "",
+            medicineName = "Omeprazole 20 mg",
+            onConfirm = {},
+            onBack = {},
+        )
+    }
+}
+
+@Preview(name = "Pill Studio — Tablet (Sage Botanical Light)", device = Devices.PHONE, showSystemUi = true)
+@Composable
+private fun PillStyleStudioLightPreview() {
+    MedAssistTheme(displayMode = AppDisplayMode.DAYLIGHT_LIGHT) {
+        PillStyleStudioScreen(
+            initialAppearance = PillAppearance(
+                pillType = "Tablet",
+                pillShape = "Oval",
+                pillColor = "White",
+                pillSize = "Large",
+                pillScored = true,
+            ),
+            referencePillPhotoPath = "",
+            medicineName = "Metformin 500 mg",
+            onConfirm = {},
+            onBack = {},
+        )
     }
 }
